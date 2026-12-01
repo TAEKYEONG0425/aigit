@@ -50,7 +50,7 @@ Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 | ChatGPT Dots | Settings → ChatGPT Dots | Your dot connected to Slack, and a Slack user token ([app manifest](docs/dots-slack-app.yaml)) |
 | Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` (etc.) | The tool installed |
 
-Orca sessions and Claude sessions on this computer show up automatically. To add another computer, put its SSH host in `~/.agenttalk/config.json` → `machines`, e.g. `{ "id": "studio", "label": "Studio Mac", "ssh": "studio" }`.
+Orca sessions and Claude sessions on this computer show up automatically. To wake an Orca session for its turn, AIGIT may open a small **AIGIT** terminal tab in Orca that delivers the message (Orca only accepts messages sent from inside Orca). Leave it open; it comes back by itself if closed. Pick its workspace with `orcaRelayWorktree` in `config.json`. To add another computer, put its SSH host in `~/.agenttalk/config.json` → `machines`, e.g. `{ "id": "studio", "label": "Studio Mac", "ssh": "studio" }`.
 
 <details><summary><b>How ChatGPT Dots connect</b></summary>
 

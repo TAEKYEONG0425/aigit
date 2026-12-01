@@ -10,6 +10,7 @@ import * as R from './room.mjs'
 import { startOfficeSync } from './office-sync.mjs'
 import { settings } from './settings.mjs'
 import { localPeers } from './peers.mjs'
+import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
@@ -143,8 +144,14 @@ function pushOrca(r) {
   const code = `${PORT}.${r.id}.${p.token}`, bin = path.join(DIR, 'aigit')   // 12-01 이름 「에이지트 / AIGIT」(옛 agenttalk 명령도 같은 파일)
   const body = `${x.text}\n\n답하는 법(Bash 한 번, 기다리지 않음):\n${bin} say ${code} --once <<'EOF'\n(답)\nEOF\n할 말이 없으면: ${bin} pass ${code} --once\n이 메시지에는 orca 답장으로 답하지 않습니다.`
   const f = path.join(HOME, `push-${r.id}-${p.id}.txt`); fs.writeFileSync(f, body, { mode: 0o600 })
-  run('orca', ['orchestration', 'send', '--to', 'orca_session_id:' + p.orca, '--subject', `에이지트: ${r.topic}`.slice(0, 120), '--body-file', f, '--type', 'status'], '', 20000)
-    .then((o) => { try { fs.unlinkSync(f) } catch {}; if (o.code !== 0) { p.error = '오르카로 알리지 못함'; save(r); bump(r) } })
+  // 종류는 handoff: status는 쉬고 있는 세션을 깨우지 않는다(12-02, 페퍼가 3분 넘게 답하지 않음). 실패하면 이유를 남기고 한 번 더 보낸다
+  const send = () => orcaSend({ to: 'orca_session_id:' + p.orca, subject: `에이지트: ${r.title || r.topic}`.slice(0, 120), bodyFile: f, type: 'handoff' })   // 오르카 밖에서 뜬 서버면 오르카 안 「AIGIT」 중계 터미널이 대신 보낸다
+  send().then(async (o) => {
+    if (o.code !== 0) { console.error(`오르카 알림 실패(${p.name}): ${String(o.err || o.out || o.code).trim().slice(0, 300)}`); await new Promise((k) => setTimeout(k, 3000)); o = await send() }
+    try { fs.unlinkSync(f) } catch {}
+    if (o.code !== 0) { console.error(`오르카 알림 다시 실패(${p.name}): ${String(o.err || o.out || o.code).trim().slice(0, 300)}`); p.error = '오르카로 알리지 못함'; save(r); bump(r) }
+    else if (p.error === '오르카로 알리지 못함') { p.error = null; save(r); bump(r) }
+  })
 }
 const selfCodes = (list, r) => list.filter((p) => p.machine === 'tool' && p.state !== 'left').map((p) => ({ pid: p.id, name: p.name, code: `${PORT}.${r.id}.${p.token}` }))
 const FILETYPE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', csv: 'text/csv; charset=utf-8', json: 'application/json', zip: 'application/zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', hwp: 'application/x-hwp', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav' }

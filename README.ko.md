@@ -50,7 +50,7 @@ aigit status
 | ChatGPT 닷츠 | 설정 → ChatGPT Dots | 슬랙에 연결한 내 닷, 슬랙 사용자 토큰([앱 설정 파일](docs/dots-slack-app.yaml)) |
 | Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` 등 | 그 도구 설치 |
 
-오르카 세션과 이 PC의 Claude 세션은 따로 연결하지 않아도 목록에 나옵니다. 다른 PC는 `~/.agenttalk/config.json`의 `machines`에 SSH 이름을 적으면 됩니다(예: `{ "id": "studio", "label": "스튜디오 맥", "ssh": "studio" }`).
+오르카 세션과 이 PC의 Claude 세션은 따로 연결하지 않아도 목록에 나옵니다. 오르카 세션을 차례에 깨우려고 에이지트가 오르카 안에 작은 **AIGIT** 터미널 탭을 하나 띄울 수 있습니다(오르카는 오르카 안에서 보낸 메시지만 받습니다). 닫지 말고 두세요. 닫혀도 필요할 때 다시 뜹니다. 띄울 작업 공간은 `config.json`의 `orcaRelayWorktree`로 정합니다. 다른 PC는 `~/.agenttalk/config.json`의 `machines`에 SSH 이름을 적으면 됩니다(예: `{ "id": "studio", "label": "스튜디오 맥", "ssh": "studio" }`).
 
 <details><summary><b>ChatGPT 닷츠는 이렇게 연결됩니다</b></summary>
 
