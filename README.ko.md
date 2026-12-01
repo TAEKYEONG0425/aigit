@@ -82,3 +82,7 @@ aigit status
 
 - 시험: `npm test`
 - 구조: `server.mjs`(방·차례·열쇠) · `room.mjs`(차례 규칙) · `ui-chat.html`(화면) · `mcp.mjs`(MCP 도구) · `aigit.mjs`(명령) · `setup.mjs`(설치·연결) · `*-bridge.mjs`(피클·뮤즈·Aside·닷츠 다리) · `peers.mjs`(이 PC의 Claude 세션 목록)
+
+## 라이선스
+
+MIT — [LICENSE](LICENSE) 참고.

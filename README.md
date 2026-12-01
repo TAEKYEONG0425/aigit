@@ -83,3 +83,7 @@ The token is saved only in `~/.agenttalk/dots.json` (mode 600).
 - Tests: `npm test`
 - Layout: `server.mjs` (rooms, turns, keys) · `room.mjs` (turn rules) · `ui-chat.html` (chat window) · `mcp.mjs` (MCP tools) · `aigit.mjs` (CLI) · `setup.mjs` (install and connect) · `*-bridge.mjs` (Pickle, Muse, Aside, Dots) · `peers.mjs` (local Claude sessions)
 
+
+## License
+
+MIT — see [LICENSE](LICENSE).
