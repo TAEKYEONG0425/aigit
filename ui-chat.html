@@ -262,14 +262,16 @@ if(c.kind==='browser'){const o=E('div','opts');if(open&&c.live){const v=E('butto
 const st=c.note||S.cs[c.state];if(st)d.append(E('div','st',st));return d}
 // ---- 보내기 ----
 // @ 부르기 목록(12-02): @를 치면 이 방 참가자가 뜨고, @케처럼 치면 맞는 사람만 남는다. Tab·Enter로 고르고, 다시 @로 여러 명, all이면 모두
-let MN=null   // {start,items,i}
+let MN=null,MNs=0   // {start,items,i}
 const handle=p=>String(p.name||'').split(' - ')[0]
-function mnItems(q){if(!R)return[];q=q.toLowerCase();const ppl=R.people.filter(p=>p.state==='joined'||p.state==='invited'),seen=new Set(),out=[]
-for(const p of ppl){const h=handle(p);if(seen.has(h))continue;seen.add(h);const shown=pn(p.name,p.machine);const words=(h+' '+shown).toLowerCase().split(/[\s\-_.]+/);if(!q||h.toLowerCase().startsWith(q)||shown.toLowerCase().startsWith(q)||words.some(w=>w.startsWith(q)))out.push({h,shown,p})}
-const allW=LANG==='ko'?['all','모두','전체']:['all'];if(ppl.length>1&&(!q||allW.some(w=>w.startsWith(q))))out.push({h:'all',shown:LANG==='ko'?'모두':'Everyone',all:1})
+function mnItems(q,rest){if(!R)return[];q=q.toLowerCase();const ppl=R.people.filter(p=>p.state==='joined'||p.state==='invited'),seen=new Set(),out=[]
+const used=h=>new RegExp('(^|[\\s(])@'+h.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?=$|[\\s.,!?:;)]|님|에게|한테)','i').test(rest||'')   // 이미 부른 사람은 목록에서 뺀다(12-02)
+if(used('all')||used('모두')||used('전체'))return[]
+for(const p of ppl){const h=handle(p);if(seen.has(h))continue;seen.add(h);if(used(h))continue;const shown=pn(p.name,p.machine);const words=(h+' '+shown).toLowerCase().split(/[\s\-_.]+/);if(!q||h.toLowerCase().startsWith(q)||shown.toLowerCase().startsWith(q)||words.some(w=>w.startsWith(q)))out.push({h,shown,p})}
+const allW=LANG==='ko'?['all','모두','전체']:['all'];if(ppl.length>1&&out.length>1&&(!q||allW.some(w=>w.startsWith(q))))out.push({h:'all',shown:LANG==='ko'?'모두':'Everyone',all:1})
 return out}
 function mnDraw(){const m=$('mn');if(!MN||!MN.items.length){m.hidden=true;return}m.replaceChildren(...MN.items.map((x,k)=>{const b=E('button','mi'+(k===MN.i?' on':''));b.type='button';b.setAttribute('role','option');b.onmousedown=e=>{e.preventDefault();MN.i=k;mnPick()};if(x.all){b.append(E('span','all','@'),E('span','n',x.shown),E('small','','@all'))}else b.append(hicon(x.p.harness||(['pickle','muse','aside'].includes(x.p.machine)?x.p.machine:'claude'),x.p.name),E('span','n',x.shown),E('small','','@'+x.h));return b}));m.hidden=false;m.children[MN.i]?.scrollIntoView({block:'nearest'})}
-function mnCheck(){const t=$('text'),v=t.value.slice(0,t.selectionStart),m=/(^|[\s(])@([^\s@]*)$/.exec(v);if(!m||!R||R.kind!=='chat'){MN=null;return mnDraw()}const items=mnItems(m[2]);MN={start:v.length-m[2].length-1,end:t.selectionStart,items,i:Math.min(MN?.i||0,Math.max(0,items.length-1))};mnDraw()}
+function mnCheck(){const t=$('text'),v=t.value.slice(0,t.selectionStart),m=/(^|[\s(])@([^\s@]*)$/.exec(v);if(!m||!R||R.kind!=='chat'){MN=null;return mnDraw()}const items=mnItems(m[2],t.value.slice(0,MNs=v.length-m[2].length-1)+' '+t.value.slice(t.selectionStart));MN={start:v.length-m[2].length-1,end:t.selectionStart,items,i:Math.min(MN?.i||0,Math.max(0,items.length-1))};mnDraw()}
 function mnPick(){const x=MN&&MN.items[MN.i];if(!x)return;const t=$('text'),ins='@'+x.h+' ';t.value=t.value.slice(0,MN.start)+ins+t.value.slice(MN.end);const c=MN.start+ins.length;t.setSelectionRange(c,c);MN=null;mnDraw();t.focus();t.dispatchEvent(new Event('input'))}
 $('text').addEventListener('input',mnCheck);$('text').addEventListener('click',mnCheck);$('text').addEventListener('blur',()=>setTimeout(()=>{MN=null;mnDraw()},120))
 $('text').onkeydown=e=>{if(MN&&MN.items.length&&!e.isComposing){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();MN.i=(MN.i+(e.key==='ArrowDown'?1:-1)+MN.items.length)%MN.items.length;return mnDraw()}if(e.key==='Tab'||(e.key==='Enter'&&!e.shiftKey)){e.preventDefault();return mnPick()}if(e.key==='Escape'){e.preventDefault();MN=null;return mnDraw()}}
