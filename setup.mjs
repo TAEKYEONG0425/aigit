@@ -1,0 +1,234 @@
+// 에이지트 설치·연결(12-01 배포판). 터미널 명령(aigit setup …)과 화면(설정 패널, 서버의 /api/setup)이 같은 함수를 쓴다.
+//   aigit setup               서버를 로그인할 때 자동으로 뜨게 등록하고 지금 띄운다(설정 파일이 없으면 만든다)
+//   aigit connect <이름>       muse | aside | pickle | dots — 준비물을 확인하고(로그인 등) 그 다리를 자동 실행에 등록한다
+//                             codex | antigravity | gemini | cursor | kimi — 그 도구에 에이지트 MCP를 붙인다
+//   aigit disconnect <이름>    그 다리·도구만 뺀다(기록·로그인은 남긴다)
+//   aigit status              서버·다리·도구·준비물 상태
+//   aigit uninstall           서버와 모든 다리를 자동 실행에서 뺀다(대화 기록·설정은 ~/.agenttalk에 남긴다)
+// 자동 실행: 맥 launchd(~/Library/LaunchAgents), 윈도우 시작프로그램 폴더의 숨은 실행 스크립트(관리자 권한·콘솔 창 없음), 리눅스 systemd --user.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { DIR, HOME, settings } from './settings.mjs'
+
+const PORT = Number(process.env.AGENTTALK_PORT || 48610)
+const NODE = process.execPath
+const WIN = process.platform === 'win32', MAC = process.platform === 'darwin'
+export const SERVICES = {
+  server: { file: 'server.mjs', args: [], label: '대화방 서버' },
+  muse: { file: 'muse-bridge.mjs', args: ['run'], label: '뮤즈' },
+  aside: { file: 'aside-bridge.mjs', args: ['run'], label: 'Aside' },
+  pickle: { file: 'pickle-bridge.mjs', args: ['run'], label: '피클' },
+  dots: { file: 'dots-bridge.mjs', args: ['run'], label: 'Dots' },
+}
+const prefix = () => settings().servicePrefix || 'com.aigit.'   // 서비스 이름 앞부분(만든 사람 PC는 옛 이름 com.lean.agenttalk- 를 설정으로 씀)
+const label = (k) => prefix() + (k === 'server' ? 'server' : k + '-bridge')
+
+// ---- 준비물 ----
+function which(cmd) {
+  const extra = WIN ? [path.join(process.env.APPDATA || '', 'npm')] : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+  for (const d of [...(process.env.PATH || '').split(path.delimiter), ...extra].filter(Boolean)) {
+    for (const f of WIN ? [cmd + '.exe', cmd + '.cmd', cmd + '.bat'] : [cmd]) { const p = path.join(d, f); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p } catch {} }
+  }
+  return null
+}
+// 윈도우의 .cmd(npm으로 깐 codex·gemini 등)는 셸 없이 못 띄운다(검수 중간 2). 인자는 큰따옴표로 묶어 넘긴다
+function exec(bin, args, opt = {}) {
+  if (WIN && /\.(cmd|bat)$/i.test(bin)) return spawnSync(`"${bin}" ${args.map((a) => `"${String(a).replace(/"/g, '""')}"`).join(' ')}`, { ...opt, shell: true, windowsHide: true })
+  return spawnSync(bin, args, { ...opt, windowsHide: true })
+}
+export const nodeOk = () => { const [a, b] = process.versions.node.split('.').map(Number); return a > 22 || (a === 22 && b >= 18) }   // 피클 연결 코드(.ts)를 그대로 읽으려면 22.18 이상
+export function asideState() {
+  const bin = process.env.ASIDE_BIN || which('aside')
+  if (!bin) return { ok: false, need: 'install', why: 'Aside 브라우저와 명령줄 도구가 필요합니다(https://aside.com, Aside 설정에서 CLI 설치).' }
+  const r = exec(bin, ['session', 'list'], { encoding: 'utf8', timeout: 20000 })
+  if (r.status !== 0) return { ok: false, bin, need: 'login', why: 'Aside 명령줄 로그인이 필요합니다. 터미널에서 aside login 을 실행한 뒤 Aside 앱 설정 > 계정 > 기기에서 확인해 주세요.' }
+  return { ok: true, bin }
+}
+export const pickleLogged = () => fs.existsSync(path.join(HOME, 'pickle-session.json'))
+export const dotsReady = () => { try { return !!JSON.parse(fs.readFileSync(path.join(HOME, 'dots.json'), 'utf8')).channel } catch { return false } }
+
+// ---- 자동 실행 등록 ----
+const envPath = () => [...new Set([path.dirname(NODE), asideState().bin ? path.dirname(asideState().bin) : '', ...(WIN ? [] : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].filter((d) => d && d !== '.'))].join(path.delimiter)   // 검수 낮음 1: 현재 폴더(.)는 넣지 않음
+const extraEnv = () => Object.fromEntries(['AGENTTALK_HOME', 'AGENTTALK_PORT', 'ASIDE_BIN'].filter((n) => process.env[n]).map((n) => [n, process.env[n]]))   // 기본과 다른 폴더·포트로 깔 때
+const plistPath = (k) => path.join(os.homedir(), 'Library/LaunchAgents', label(k) + '.plist')
+const unitPath = (k) => path.join(os.homedir(), '.config/systemd/user', label(k) + '.service')
+const startupDir = () => path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming'), 'Microsoft/Windows/Start Menu/Programs/Startup')
+const vbsPath = (k) => path.join(startupDir(), `${label(k)}.vbs`)
+const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const sd = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`   // systemd 값(검수 낮음 2)
+function install(k) {
+  const s = SERVICES[k], argv = [NODE, path.join(DIR, s.file), ...s.args], log = path.join(HOME, `${k === 'server' ? 'server' : k + '-bridge'}.out`)
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
+  if (MAC) {
+    const p = plistPath(k); fs.mkdirSync(path.dirname(p), { recursive: true })
+    // 서버는 이미 다른 서버가 포트를 쓰면 0으로 끝난다 → 그때는 다시 띄우지 않음. 실패(0이 아닌 끝)일 때만 다시 띄운다
+    fs.writeFileSync(p, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+ <key>Label</key><string>${xml(label(k))}</string>
+ <key>ProgramArguments</key><array>${argv.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
+ <key>WorkingDirectory</key><string>${xml(DIR)}</string>
+ <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(envPath())}</string>${Object.entries(extraEnv()).map(([n, v]) => `<key>${n}</key><string>${xml(v)}</string>`).join('')}</dict>
+ <key>RunAtLoad</key><true/>
+ <key>KeepAlive</key>${k === 'server' ? '<dict><key>SuccessfulExit</key><false/></dict>' : '<true/>'}
+ <key>ThrottleInterval</key><integer>30</integer>
+ <key>StandardOutPath</key><string>${xml(log)}</string>
+ <key>StandardErrorPath</key><string>${xml(log)}</string>
+</dict></plist>
+`)
+    const uid = process.getuid()
+    spawnSync('launchctl', ['bootout', `gui/${uid}/${label(k)}`], { stdio: 'ignore' })
+    const r = spawnSync('launchctl', ['bootstrap', `gui/${uid}`, p], { encoding: 'utf8' })
+    if (r.status !== 0) throw new Error(`${s.label} 자동 실행 등록 실패: ${(r.stderr || '').trim()}`)
+  } else if (WIN) {   // 검수 중간 3: 작업 스케줄러(관리자 권한·콘솔 창) 대신 시작프로그램 폴더의 숨은 실행
+    fs.mkdirSync(startupDir(), { recursive: true })
+    const q = (a) => `""${a}""`, env = Object.entries(extraEnv()).map(([n, v]) => `sh.Environment("Process")("${n}") = "${v.replace(/"/g, '""')}"\r\n`).join('')
+    fs.writeFileSync(vbsPath(k), `Set sh = CreateObject("WScript.Shell")\r\n${env}sh.CurrentDirectory = "${DIR.replace(/"/g, '""')}"\r\nsh.Run "${argv.map(q).join(' ')}", 0, False\r\n`)
+    remove(k, { keepFile: true })
+    spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true })
+  } else {
+    const p = unitPath(k); fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, `[Unit]\nDescription=AIGIT ${k}\n\n[Service]\nExecStart=${argv.map(sd).join(' ')}\nWorkingDirectory=${sd(DIR)}\nEnvironment=${sd('PATH=' + envPath())}\n${Object.entries(extraEnv()).map(([n, v]) => `Environment=${sd(n + '=' + v)}\n`).join('')}Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`)
+    spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
+    const r = spawnSync('systemctl', ['--user', 'enable', '--now', label(k)], { encoding: 'utf8' })
+    if (r.status !== 0) throw new Error(`${s.label} systemd 등록 실패: ${(r.stderr || '').trim()}`)
+  }
+}
+function remove(k, { keepFile = false } = {}) {
+  if (MAC) { spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' }); fs.rmSync(plistPath(k), { force: true }) }
+  else if (WIN) {
+    const pidf = path.join(HOME, k === 'server' ? 'server.pid' : `${k}-bridge.pid`)   // 돌고 있는 것은 pid 파일로 끈다
+    try { process.kill(Number(fs.readFileSync(pidf, 'utf8'))) } catch {}
+    if (!keepFile) fs.rmSync(vbsPath(k), { force: true })
+  } else { spawnSync('systemctl', ['--user', 'disable', '--now', label(k)], { stdio: 'ignore' }); fs.rmSync(unitPath(k), { force: true }) }
+}
+export function installed(k) { return fs.existsSync(MAC ? plistPath(k) : WIN ? vbsPath(k) : unitPath(k)) }
+const running = (k) => { const f = path.join(HOME, `${k}-bridge.pid`); try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); return true } catch { return false } }
+export async function hello() { try { const r = await fetch(`http://127.0.0.1:${PORT}/api/hello`, { signal: AbortSignal.timeout(2000) }); const j = await r.json(); return j.app === 'agenttalk' ? j : null } catch { return null } }
+const serverUp = async () => !!(await hello())
+async function waitServer() { for (let i = 0; i < 60; i++) { if (await serverUp()) return true; await new Promise((k) => setTimeout(k, 250)) } return false }
+// 새 판으로 바뀐 뒤 자동 실행 중인 다리를 다시 띄운다(검수 중간 1: 다리는 옛 코드로 계속 돎)
+export function restartBridges() {
+  for (const k of ['muse', 'aside', 'pickle', 'dots']) {
+    if (!installed(k)) continue
+    if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
+    else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
+    else spawnSync('systemctl', ['--user', 'restart', label(k)], { stdio: 'ignore' })
+  }
+}
+
+// ---- 다른 도구에 MCP 붙이기 ----
+const MCP = () => path.join(DIR, 'mcp.mjs')
+// 설정 파일 고치기: 읽지 못하면(주석·끝 쉼표·깨짐) 건드리지 않고 멈춘다. 고치기 전에 원본을 옆에 남긴다(검수 높음 2)
+function jsonEdit(f, fn) {
+  let j = {}
+  if (fs.existsSync(f)) {
+    const raw = fs.readFileSync(f, 'utf8')
+    try { j = raw.trim() ? JSON.parse(raw) : {} } catch { throw new Error(`${f}를 읽지 못해 건드리지 않았습니다(주석이나 끝 쉼표가 있는 것 같습니다). 그 파일의 mcpServers에 aigit 항목을 직접 넣어 주세요: command "${NODE}", args ["${MCP()}"]`) }
+    fs.writeFileSync(f + '.bak-aigit', raw)
+  }
+  fn(j); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(j, null, 2)); fs.renameSync(f + '.tmp', f)
+}
+export const TOOLS = {
+  codex: { label: 'Codex', bin: 'codex', add: (b) => { exec(b, ['mcp', 'remove', 'aigit'], { stdio: 'ignore' }); return exec(b, ['mcp', 'add', 'aigit', '--env', 'AIGIT_CLIENT=codex', '--', NODE, MCP()], { encoding: 'utf8' }) }, del: (b) => exec(b, ['mcp', 'remove', 'aigit'], { encoding: 'utf8' }), has: () => /\[mcp_servers\.aigit\]/.test(read(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml'))) },
+  antigravity: { label: 'Antigravity', bin: 'agy', add: (b) => { exec(b, ['mcp', 'remove', 'aigit'], { stdio: 'ignore' }); return exec(b, ['mcp', 'add', '--env', 'AIGIT_CLIENT=antigravity', 'aigit', NODE, MCP()], { encoding: 'utf8' }) }, del: (b) => exec(b, ['mcp', 'remove', 'aigit'], { encoding: 'utf8' }), has: (b) => /\baigit\b/.test(exec(b, ['mcp', 'list'], { encoding: 'utf8', timeout: 15000 }).stdout || '') },
+  gemini: { label: 'Gemini CLI', bin: 'gemini', add: (b) => { exec(b, ['mcp', 'remove', '--scope', 'user', 'aigit'], { stdio: 'ignore' }); return exec(b, ['mcp', 'add', '--scope', 'user', '-e', 'AIGIT_CLIENT=gemini', 'aigit', NODE, MCP()], { encoding: 'utf8' }) }, del: (b) => exec(b, ['mcp', 'remove', '--scope', 'user', 'aigit'], { encoding: 'utf8' }), has: () => /"aigit"/.test(read(path.join(os.homedir(), '.gemini/settings.json'))) },
+  cursor: { label: 'Cursor', file: () => path.join(os.homedir(), '.cursor/mcp.json'), client: 'cursor', app: MAC ? '/Applications/Cursor.app' : null },
+  kimi: { label: 'Kimi Code', file: () => path.join(os.homedir(), '.kimi-code/mcp.json'), client: 'kimi', bin: 'kimi' },
+}
+const read = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }
+function toolState(k) {
+  const t = TOOLS[k]
+  if (t.file) { const found = fs.existsSync(path.dirname(t.file())) || (t.app && fs.existsSync(t.app)) || (t.bin && !!which(t.bin)); let on = false; try { on = !!JSON.parse(read(t.file()) || '{}').mcpServers?.aigit } catch {} return { found: !!found, connected: on } }
+  const b = which(t.bin); return { found: !!b, connected: !!b && !!t.has(b) }
+}
+function connectTool(k, on = true) {
+  const t = TOOLS[k]
+  if (t.file) { jsonEdit(t.file(), (j) => { j.mcpServers ??= {}; if (on) j.mcpServers.aigit = { command: NODE, args: [MCP()], env: { AIGIT_CLIENT: t.client } }; else delete j.mcpServers.aigit }); return `${t.label}: ${on ? '에이지트 도구를 붙였습니다. 그 앱을 다시 켜면 보입니다.' : '에이지트 도구를 뺐습니다.'}` }
+  const b = which(t.bin); if (!b) throw new Error(`${t.label}(${t.bin})를 찾지 못했습니다. 먼저 설치해 주세요.`)
+  const r = on ? t.add(b) : t.del(b)
+  if (r.status !== 0) throw new Error(`${t.label}: ${(r.stderr || r.stdout || r.error?.message || '실패').toString().trim().slice(0, 300)}`)
+  return `${t.label}: ${on ? '에이지트 도구를 붙였습니다. 새 세션부터 aigit_ 도구가 보입니다.' : '에이지트 도구를 뺐습니다.'}`
+}
+
+// 터미널에서 aigit로 부를 수 있게: PATH에 있는 ~/.local/bin에 링크(이미 다른 aigit가 있으면 건드리지 않음)
+function linkCli() {
+  if (WIN) return `터미널 명령: "${path.join(DIR, 'aigit.cmd')}"`
+  const bin = path.join(os.homedir(), '.local/bin'), f = path.join(bin, 'aigit')
+  try { if (fs.realpathSync(f) === fs.realpathSync(path.join(DIR, 'aigit'))) return '' } catch {}
+  if (fs.existsSync(f) || !(process.env.PATH || '').split(path.delimiter).includes(bin)) return `터미널 명령: ${path.join(DIR, 'aigit')}`
+  fs.mkdirSync(bin, { recursive: true }); fs.symlinkSync(path.join(DIR, 'aigit'), f); return `터미널에서 aigit 명령을 쓸 수 있습니다(${f}).`
+}
+
+// ---- 동작(화면·터미널 공용, 결과 문장을 돌려주고 실패는 throw) ----
+// inServer: 서버 안에서 부름(설정 패널). 이때는 지금 도는 서버를 내리지 않고 자동 실행만 등록한다
+export async function setup({ inServer = false } = {}) {
+  const out = []
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
+  const cf = path.join(HOME, 'config.json')
+  if (!fs.existsSync(cf)) { fs.writeFileSync(cf, fs.readFileSync(path.join(DIR, 'config.example.json')), { mode: 0o600 }); out.push(`설정 파일을 만들었습니다: ${cf}`) }
+  if (!installed('server')) {
+    const h = await hello()
+    if (h && h.dir && path.resolve(h.dir) !== path.resolve(DIR)) out.push(`다른 자리(${h.dir})의 대화방 서버가 돌고 있어 그대로 둡니다.`)
+    else {
+      if (h?.pid && !inServer) { try { process.kill(h.pid) } catch {} for (let i = 0; i < 40 && await serverUp(); i++) await new Promise((k) => setTimeout(k, 100)) }   // 필요할 때 띄운 같은 자리 서버는 내리고 자동 실행으로 다시
+      install('server'); out.push('대화방 서버가 로그인할 때 뜨게 등록했습니다.')
+    }
+  }
+  if (!(await waitServer())) throw new Error(`대화방 서버가 뜨지 않았습니다: ${path.join(HOME, 'server.out')}`)
+  const l = linkCli(); if (l) out.push(l)
+  return out.join('\n')
+}
+export async function connect(k, { inServer = false, interactive = false } = {}) {
+  if (TOOLS[k]) return connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
+  if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, ${Object.keys(TOOLS).join(', ')}`)
+  const pre = installed('server') ? '' : await setup({ inServer })
+  if (k === 'muse' || k === 'aside') { const a = asideState(); if (!a.ok) throw new Error(a.why) }
+  if (k === 'dots' && !dotsReady()) throw new Error('설정 화면의 Dots에서 슬랙 토큰을 넣고 닷과의 DM을 먼저 골라 주세요.')
+  if (k === 'pickle') {
+    if (!nodeOk()) throw new Error(`피클 연결에는 Node 22.18 이상이 필요합니다(지금 ${process.versions.node}).`)
+    if (!pickleLogged()) {
+      if (!interactive) throw new Error('피클 로그인이 먼저 필요합니다.')
+      const r = spawnSync(NODE, [path.join(DIR, 'pickle-bridge.mjs'), 'login'], { stdio: 'inherit' })
+      if (r.status !== 0 || !pickleLogged()) throw new Error('피클 로그인을 마치지 못했습니다.')
+    }
+  }
+  install(k)
+  return [pre, `${SERVICES[k].label}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
+}
+export function disconnect(k) {
+  if (TOOLS[k]) return connectTool(k, false)
+  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, ' + Object.keys(TOOLS).join(', '))
+  remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
+}
+export async function statusData() {
+  const a = asideState(), h = await hello()
+  return {
+    server: { up: !!h, autostart: installed('server'), dir: DIR, version: h?.version || null },
+    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots'].map((k) => [k, { label: SERVICES[k].label, connected: installed(k), running: running(k),
+      ready: k === 'pickle' ? pickleLogged() : k === 'dots' ? dotsReady() : a.ok, need: k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pickleLogged() ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
+    tools: Object.fromEntries(Object.keys(TOOLS).map((k) => [k, { label: TOOLS[k].label, ...toolState(k) }])),
+    node: process.versions.node, platform: process.platform, config: path.join(HOME, 'config.json'),
+  }
+}
+export function uninstall() { for (const k of Object.keys(SERVICES)) remove(k); return `자동 실행을 모두 뺐습니다. 대화 기록과 설정은 ${HOME}에 남아 있습니다.` }
+
+// ---- 터미널 ----
+export async function run(a) {
+  const [c, k] = a, say = (t) => t && console.log(t)
+  try {
+    if (c === 'setup') return say(await setup())
+    if (c === 'connect') return say(await connect(k, { interactive: true }))
+    if (c === 'disconnect') return say(disconnect(k))
+    if (c === 'uninstall') return say(uninstall())
+    if (c === 'status') {
+      const s = await statusData()
+      say(`대화방 서버: ${s.server.up ? '켜짐' : '꺼짐'}${s.server.autostart ? ' · 자동 실행 등록됨' : ''} · 프로그램 위치 ${s.server.dir}`)
+      for (const x of Object.values(s.agents)) say(`${x.label}: ${x.connected ? '연결됨' : '연결 안 됨'} · ${x.running ? '돌고 있음' : '멈춤'}${x.why ? ' · ' + x.why : x.need === 'login' ? ' · 로그인 필요' : ''}`)
+      for (const x of Object.values(s.tools)) say(`${x.label}: ${x.connected ? '연결됨' : x.found ? '연결 안 됨' : '설치 안 됨'}`)
+      return say(`Node ${s.node} · 설정 ${s.config}`)
+    }
+  } catch (e) { console.error('에이지트:', e.message); process.exit(1) }
+}
