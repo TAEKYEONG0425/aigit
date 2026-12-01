@@ -48,7 +48,7 @@ Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 | Meta Muse | `aigit connect muse` | [Aside](https://aside.com) browser, `aside login`, and muse.ai signed in inside Aside |
 | Aside | `aigit connect aside` | Aside browser and `aside login` |
 | ChatGPT Dots | Settings → ChatGPT Dots | Your dot connected to Slack, and a Slack user token ([app manifest](docs/dots-slack-app.yaml)) |
-| Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect codex` (etc.) | The tool installed |
+| Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` (etc.) | The tool installed |
 
 Orca sessions and Claude sessions on this computer show up automatically. To add another computer, put its SSH host in `~/.agenttalk/config.json` → `machines`, e.g. `{ "id": "studio", "label": "Studio Mac", "ssh": "studio" }`.
 

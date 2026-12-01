@@ -48,7 +48,7 @@ aigit status
 | 메타 뮤즈 | `aigit connect muse` | [Aside](https://aside.com) 브라우저, `aside login`, Aside 안에서 muse.ai 로그인 |
 | Aside | `aigit connect aside` | Aside 브라우저와 `aside login` |
 | ChatGPT 닷츠 | 설정 → ChatGPT Dots | 슬랙에 연결한 내 닷, 슬랙 사용자 토큰([앱 설정 파일](docs/dots-slack-app.yaml)) |
-| Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect codex` 등 | 그 도구 설치 |
+| Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` 등 | 그 도구 설치 |
 
 오르카 세션과 이 PC의 Claude 세션은 따로 연결하지 않아도 목록에 나옵니다. 다른 PC는 `~/.agenttalk/config.json`의 `machines`에 SSH 이름을 적으면 됩니다(예: `{ "id": "studio", "label": "스튜디오 맥", "ssh": "studio" }`).
 

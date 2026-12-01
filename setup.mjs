@@ -1,7 +1,7 @@
 // 에이지트 설치·연결(12-01 배포판). 터미널 명령(aigit setup …)과 화면(설정 패널, 서버의 /api/setup)이 같은 함수를 쓴다.
 //   aigit setup               서버를 로그인할 때 자동으로 뜨게 등록하고 지금 띄운다(설정 파일이 없으면 만든다)
 //   aigit connect <이름>       muse | aside | pickle | dots — 준비물을 확인하고(로그인 등) 그 다리를 자동 실행에 등록한다
-//                             codex | antigravity | gemini | cursor | kimi — 그 도구에 에이지트 MCP를 붙인다
+//                             claude | codex | antigravity | gemini | cursor | kimi — 그 도구에 에이지트 MCP를 붙인다
 //   aigit disconnect <이름>    그 다리·도구만 뺀다(기록·로그인은 남긴다)
 //   aigit status              서버·다리·도구·준비물 상태
 //   aigit uninstall           서버와 모든 다리를 자동 실행에서 뺀다(대화 기록·설정은 ~/.agenttalk에 남긴다)
@@ -132,6 +132,8 @@ function jsonEdit(f, fn) {
   fn(j); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(j, null, 2)); fs.renameSync(f + '.tmp', f)
 }
 export const TOOLS = {
+  // Claude Code: 에이지트 플러그인(MCP 도구·쓰는 법)을 깐다. 공개 저장소에서 받고, 안 되면(오프라인 등) 이 프로그램 폴더를 마켓플레이스로 쓴다
+  claude: { label: 'Claude Code', bin: 'claude', add: (b) => { let r = exec(b, ['plugin', 'marketplace', 'add', 'beyondworks/aigit'], { encoding: 'utf8', timeout: 120000 }); if (r.status !== 0 && !/already/i.test(`${r.stdout}${r.stderr}`)) r = exec(b, ['plugin', 'marketplace', 'add', DIR], { encoding: 'utf8', timeout: 60000 }); return exec(b, ['plugin', 'install', 'aigit@aigit'], { encoding: 'utf8', timeout: 120000 }) }, del: (b) => exec(b, ['plugin', 'uninstall', 'aigit@aigit'], { encoding: 'utf8', timeout: 60000 }), has: (b) => /aigit@aigit/.test(exec(b, ['plugin', 'list'], { encoding: 'utf8', timeout: 30000 }).stdout || '') },
   codex: { label: 'Codex', bin: 'codex', add: (b) => { exec(b, ['mcp', 'remove', 'aigit'], { stdio: 'ignore' }); return exec(b, ['mcp', 'add', 'aigit', '--env', 'AIGIT_CLIENT=codex', '--', NODE, MCP()], { encoding: 'utf8' }) }, del: (b) => exec(b, ['mcp', 'remove', 'aigit'], { encoding: 'utf8' }), has: () => /\[mcp_servers\.aigit\]/.test(read(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml'))) },
   antigravity: { label: 'Antigravity', bin: 'agy', add: (b) => { exec(b, ['mcp', 'remove', 'aigit'], { stdio: 'ignore' }); return exec(b, ['mcp', 'add', '--env', 'AIGIT_CLIENT=antigravity', 'aigit', NODE, MCP()], { encoding: 'utf8' }) }, del: (b) => exec(b, ['mcp', 'remove', 'aigit'], { encoding: 'utf8' }), has: (b) => /\baigit\b/.test(exec(b, ['mcp', 'list'], { encoding: 'utf8', timeout: 15000 }).stdout || '') },
   gemini: { label: 'Gemini CLI', bin: 'gemini', add: (b) => { exec(b, ['mcp', 'remove', '--scope', 'user', 'aigit'], { stdio: 'ignore' }); return exec(b, ['mcp', 'add', '--scope', 'user', '-e', 'AIGIT_CLIENT=gemini', 'aigit', NODE, MCP()], { encoding: 'utf8' }) }, del: (b) => exec(b, ['mcp', 'remove', '--scope', 'user', 'aigit'], { encoding: 'utf8' }), has: () => /"aigit"/.test(read(path.join(os.homedir(), '.gemini/settings.json'))) },
@@ -150,7 +152,7 @@ function connectTool(k, on = true) {
   const b = which(t.bin); if (!b) throw new Error(`${t.label}(${t.bin})를 찾지 못했습니다. 먼저 설치해 주세요.`)
   const r = on ? t.add(b) : t.del(b)
   if (r.status !== 0) throw new Error(`${t.label}: ${(r.stderr || r.stdout || r.error?.message || '실패').toString().trim().slice(0, 300)}`)
-  return `${t.label}: ${on ? '에이지트 도구를 붙였습니다. 새 세션부터 aigit_ 도구가 보입니다.' : '에이지트 도구를 뺐습니다.'}`
+  return `${t.label}: ${on ? (k === 'claude' ? '에이지트 플러그인을 깔았습니다. 새 세션부터 aigit_ 도구가 보입니다.' : '에이지트 도구를 붙였습니다. 새 세션부터 aigit_ 도구가 보입니다.') : '에이지트 도구를 뺐습니다.'}`
 }
 
 // 터미널에서 aigit로 부를 수 있게: PATH에 있는 ~/.local/bin에 링크(이미 다른 aigit가 있으면 건드리지 않음)
