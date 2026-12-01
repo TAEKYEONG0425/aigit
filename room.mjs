@@ -165,57 +165,67 @@ export function chatAdd(r, w) {
   post(r, '안내', `${p.name} ${back ? '다시 들어옴' : '추가함'}`, 'note')
   return p
 }
-export function chatAdvance(r) { // 줄 맨 앞 사람이 아직 안 들어왔으면 들어올 때까지 기다린다(tick이 JOIN_MS 뒤 건너뜀)
-  r.turn = null
-  while (r.queue.length) {
-    const p = person(r, r.queue[0])
-    if (!live(p) || p.machine === 'tool') { r.queue.shift(); continue }
-    if (p.state === 'invited') return
-    r.queue.shift(); return give(r, p.id)
-  }
+// 먼저 받은 사람이 먼저 답한다(12-02 유건 「순차 답변 기다리기 힘들어」 → 「빨리 받으면 빨리 답장하게 해. 순서 기다리지 않고」).
+// 부름을 받은 참가자는 모두 바로 「답하는 중(r.active)」에 들어가고, 답이 오는 대로 방에 올라간다. r.queue는 아직 들어오지 않았거나 답하는 도중 새 글이 온 사람(답한 뒤 다시 받음).
+// r.turn·r.turnAt은 옛 화면·명령을 위해 답하는 중인 사람 하나를 가리키게만 둔다.
+const active = (r) => { if (!r.active) { r.active = {}; if (r.turn) r.active[r.turn] = r.turnAt || Date.now() } return r.active }   // 옛 형식(차례 하나)으로 저장된 방은 그 사람부터 옮겨 담는다
+function syncTurn(r) { const ids = Object.keys(active(r)); r.turn = ids[0] || null; r.turnAt = r.turn ? active(r)[r.turn] : 0 }
+function activate(r, id) {   // 바로 차례를 준다. 이미 답하는 중이면 답한 뒤 다시 받게 줄에 남긴다. 아직 안 들어온 사람은 들어오면 받는다
+  const p = person(r, id); if (!live(p) || p.machine === 'tool') return
+  if (active(r)[id] || p.state === 'invited') { if (!r.queue.includes(id)) r.queue.push(id); return }
+  r.queue = r.queue.filter((x) => x !== id); active(r)[id] = Date.now(); syncTurn(r)
 }
+function done(r, p) { delete active(r)[p.id]; if (r.queue.includes(p.id)) activate(r, p.id); syncTurn(r) }
+export function chatAdvance(r) { for (const id of [...r.queue]) { const p = person(r, id); if (!live(p) || p.machine === 'tool') { r.queue = r.queue.filter((x) => x !== id); continue } if (p.state === 'joined' && !active(r)[id]) activate(r, id) } syncTurn(r) }
 export function chatTell(r, text, ctx) {
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, HOST, text, 'owner'); if (ctx) r.messages[r.messages.length - 1].ctx = ctx   // 피클 단추로 보낸 글이면 어느 카드의 몇 번째 단추인지(피클 앱과 같은 context)
   const c = called(r, text)
-  const ids = (c.length ? c : r.people.filter(live).map((p) => p.id)).filter((id) => id !== r.turn).filter(turnable(r))
+  const ids = (c.length ? c : r.people.filter(live).map((p) => p.id)).filter(turnable(r))
   r.hops = 0
-  for (const id of ids) if (!r.queue.includes(id)) r.queue.push(id)
-  if (!r.turn) chatAdvance(r)
+  for (const id of ids) activate(r, id)
 }
 export function chatSay(r, p, text) {
-  if (r.turn !== p.id) throw new Error('지금은 차례가 아닙니다. wait로 차례를 기다리세요')
+  if (!active(r)[p.id]) throw new Error('지금은 차례가 아닙니다. wait로 차례를 기다리세요')
   post(r, p.name, text, 'talk', p.id); p.seen = p.given; p.strikes = 0; p.error = null
-  if (r.hops < HOPS) for (const id of called(r, text).filter(turnable(r))) if (id !== p.id && !r.queue.includes(id)) { r.queue.push(id); r.hops++ }
-  chatAdvance(r)
+  done(r, p)
+  for (const id of called(r, text).filter(turnable(r))) if (id !== p.id && r.hops < HOPS) { r.hops++; activate(r, id) }
 }
 export function chatPost(r, p, text) {   // 플러그인 참가자: 차례 없이 말하고, @로 부른 사람에게 차례를 준다
   if (p.machine !== 'tool') throw new Error('차례를 받는 참가자는 say를 씁니다')
   if (p.state === 'left') throw new Error('대화방에서 나온 상태입니다')
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, p.name, text, 'talk', p.id)
-  const c = called(r, text).filter(turnable(r)).filter((id) => id !== p.id)
   r.hops = 0
-  for (const id of c) if (!r.queue.includes(id) && id !== r.turn) r.queue.push(id)
-  if (!r.turn) chatAdvance(r)
+  for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) activate(r, id)
 }
-export function chatPass(r, p) { if (r.turn !== p.id) throw new Error('지금은 차례가 아닙니다'); p.seen = p.given; p.strikes = 0; chatAdvance(r) }
+export function chatPass(r, p) { if (!active(r)[p.id]) throw new Error('지금은 차례가 아닙니다'); p.seen = p.given; p.strikes = 0; r.queue = r.queue.filter((x) => x !== p.id); done(r, p) }
 export function chatJoin(r, p) {
   if (p.state === 'left' || p.state === 'joined') return
   p.state = 'joined'; p.error = null; post(r, '안내', `${p.name} 들어옴`, 'note')
-  if (!r.turn) chatAdvance(r)
+  if (r.queue.includes(p.id)) activate(r, p.id)
 }
-export function chatLeave(r, p, why = '나감') { if (p.state === 'left') return; p.state = 'left'; post(r, '안내', `${p.name} ${why}`, 'note'); r.queue = r.queue.filter((x) => x !== p.id); if (r.turn === p.id) chatAdvance(r) }
+export function chatLeave(r, p, why = '나감') { if (p.state === 'left') return; p.state = 'left'; post(r, '안내', `${p.name} ${why}`, 'note'); r.queue = r.queue.filter((x) => x !== p.id); delete active(r)[p.id]; syncTurn(r) }
 export function chatTick(r, now = Date.now()) {
-  const head = person(r, r.queue[0])
-  if (!r.turn && head?.state === 'invited' && now - (r.handedAt || r.createdAt) > JOIN_MS) { head.state = 'absent'; head.error = '초대에 답이 없음'; post(r, '안내', `${head.name} 초대에 답이 없음`, 'note'); chatAdvance(r); return true }
-  if (r.turn && now - r.turnAt > TURN_MS) { const p = person(r, r.turn); p.strikes++; p.error = '차례에 답이 없음'; post(r, '안내', `${p.name} 답이 없어 건너뜀`, 'note'); chatAdvance(r); return true }
-  return false
+  let changed = false
+  for (const id of [...r.queue]) { const p = person(r, id); if (p?.state === 'joined' && !active(r)[id]) { activate(r, id); changed = true } }   // 줄에서 기다리던 사람(옛 순서 방식에서 남은 줄 포함)은 바로 받는다
+  for (const id of [...r.queue]) {   // 초대했는데 JOIN_MS 안에 안 들어온 사람
+    const p = person(r, id)
+    if (p?.state === 'invited' && now - (r.handedAt || r.createdAt) > JOIN_MS) { p.state = 'absent'; p.error = '초대에 답이 없음'; post(r, '안내', `${p.name} 초대에 답이 없음`, 'note'); r.queue = r.queue.filter((x) => x !== id); changed = true }
+  }
+  for (const [id, at] of Object.entries(active(r))) {   // 답하는 중인 채로 TURN_MS가 지난 사람
+    if (now - at <= TURN_MS) continue
+    const p = person(r, id); delete active(r)[id]; r.queue = r.queue.filter((x) => x !== id)
+    if (p) { p.strikes++; p.error = '차례에 답이 없음'; post(r, '안내', `${p.name} 답이 없어 건너뜀`, 'note') }
+    changed = true
+  }
+  if (changed) syncTurn(r)
+  return changed
 }
 export function chatWaitFor(r, p) {
   if (p.state === 'left') return { state: 'done', text: '대화방에서 나온 상태입니다. 하던 일로 돌아가세요.' }
   if (r.status === 'done') { if (p.parked) return { state: 'wait' }; p.parked = true; return { state: 'done', text: '대화방이 닫혔습니다. 하던 일로 돌아가세요.' } }
-  if (r.turn !== p.id) return { state: 'wait' }
+  if (!active(r)[p.id]) return { state: 'wait' }
   p.given = r.messages.length
   const m = r.messages.slice(p.seen).filter((x) => x.kind !== 'note' && x.kind !== 'card' && x.by !== p.id)
   const names = r.people.filter(live).map((x) => x.name.split(' - ')[0]).join(', ')

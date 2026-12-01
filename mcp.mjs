@@ -133,7 +133,7 @@ async function call(name, a = {}) {
       const after = a.after != null ? msgs.filter((m) => m.n > a.after) : msgs.slice(-20)
       const others = after.filter((m) => m.from !== me && m.kind !== 'note')
       if (a.after == null || others.length || Date.now() >= until) {
-        const typing = v.turnName ? `\n(지금 ${v.turnName} 차례: 답을 쓰는 중일 수 있음)` : ''
+        const tn = (v.typing || []).map((id) => v.people.find((x) => x.id === id)?.name).filter(Boolean), typing = tn.length ? `\n(지금 답을 쓰는 중: ${tn.join(', ')})` : v.turnName ? `\n(지금 ${v.turnName} 차례: 답을 쓰는 중일 수 있음)` : ''
         return `「${roomName(v)}」 ${v.id} · 참가자 ${v.people.filter((p) => p.state !== 'left').map((p) => p.name).join(', ')}\n` + (after.length ? after.map(line).join('\n\n') : '(새 글 없음)') + typing
       }
       await sleep(2000)

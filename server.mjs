@@ -36,7 +36,7 @@ const VERSION = appVersion(DIR) || '0'
 const CFG = settings()   // 사용자별 설정 ~/.agenttalk/config.json(없으면 예시값, 12-01 배포판)
 const machines = [{ id: 'local', label: (spawnSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).stdout || os.hostname()).trim() }, ...CFG.machines]
 const rooms = new Map()
-for (const f of fs.readdirSync(path.join(HOME, 'rooms'))) if (f.endsWith('.json')) try { const r = JSON.parse(fs.readFileSync(path.join(HOME, 'rooms', f), 'utf8')); if (r.turn) r.turnAt = Date.now(); r.people.forEach((p) => { p.given ??= p.seen; p.strikes ??= 0 }); r.had ??= []; r.tried ??= []; rooms.set(r.id, r) } catch (e) { console.error('방 파일을 읽지 못함', f, e.message) }
+for (const f of fs.readdirSync(path.join(HOME, 'rooms'))) if (f.endsWith('.json')) try { const r = JSON.parse(fs.readFileSync(path.join(HOME, 'rooms', f), 'utf8')); if (r.turn) r.turnAt = Date.now(); if (r.active) for (const k in r.active) r.active[k] = Date.now(); r.people.forEach((p) => { p.given ??= p.seen; p.strikes ??= 0 }); r.had ??= []; r.tried ??= []; rooms.set(r.id, r) } catch (e) { console.error('방 파일을 읽지 못함', f, e.message) }
 let office = null // Lean Office 「에이전트 회의」 동기화(office-sync.mjs) — 방이 바뀌면 알린다
 const save = (r) => { if (rooms.get(r.id) !== r) return; const f = path.join(HOME, 'rooms', r.id + '.json'); fs.writeFileSync(f + '.tmp', JSON.stringify(r), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); office?.nudge() }
 const same = (a, b) => { a = Buffer.from(a || ''); b = Buffer.from(b); return a.length === b.length && timingSafeEqual(a, b) }
@@ -135,11 +135,13 @@ function hand(r, max = 10) { // 받았다는 확인(ack)이 올 때까지 30초 
 }
 function ack(list) { for (const x of Array.isArray(list) ? list : []) { const r = rooms.get(x.room), p = r?.people.find((y) => y.id === x.pid); if (p) { p.handed = true; r.handedAt = Date.now(); save(r) } } }
 // 오르카 참가자의 차례: 서버가 오르카 메시지로 방 글을 보내고, 그 에이전트는 한 줄 명령(say/pass --once)으로 답한다(기다리는 명령 없음)
-function pushOrca(r) {
-  if (!R.isChat(r) || !r.turn) return
-  const p = r.people.find((x) => x.id === r.turn)
-  if (!p?.orca || p.pushedAt === r.turnAt) return
-  p.pushedAt = r.turnAt; save(r)
+function pushOrca(r) {   // 답하는 중인 오르카 참가자 모두에게(12-02 먼저 받은 사람이 먼저 답함)
+  if (!R.isChat(r)) return
+  for (const [id, at] of Object.entries(r.active || (r.turn ? { [r.turn]: r.turnAt } : {}))) pushOne(r, r.people.find((x) => x.id === id), at)
+}
+function pushOne(r, p, at) {
+  if (!p?.orca || p.pushedAt === at) return
+  p.pushedAt = at; save(r)
   const x = R.chatWaitFor(r, p); if (x.state !== 'turn') return
   const code = `${PORT}.${r.id}.${p.token}`, bin = path.join(DIR, 'aigit')   // 12-01 이름 「에이지트 / AIGIT」(옛 agenttalk 명령도 같은 파일)
   const body = `${x.text}\n\n답하는 법(Bash 한 번, 기다리지 않음):\n${bin} say ${code} --once <<'EOF'\n(답)\nEOF\n할 말이 없으면: ${bin} pass ${code} --once\n이 메시지에는 orca 답장으로 답하지 않습니다.`
@@ -204,7 +206,7 @@ const open = () => [...rooms.values()].filter((r) => r.ready && r.status !== 'do
 function deskCheck() { for (const d of [...desks]) { const out = []; for (const r of open()) { out.push(...hand(r, 10 - out.length)) } if (out.length) return d(out) } }
 const waiters = new Set()
 function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check() }
-const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
   for (const m of machines) if (m.ssh) {
