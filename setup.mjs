@@ -15,6 +15,8 @@ import { DIR, HOME, settings } from './settings.mjs'
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const NODE = process.execPath
 const WIN = process.platform === 'win32', MAC = process.platform === 'darwin'
+// Windows에서 Claude Code·Codex·Gemini 등을 찾는 폴더: PATH에 더해 네이티브 설치(.local\bin)·npm 전역·winget 심(WindowsApps)·Programs. 날짜 2026-12-02: 윈도우에서 claude·codex가 「설치 안 됨」으로 떠 연결이 안 되던 것 고침
+const WIN_DIRS = () => [path.join(os.homedir(), '.local', 'bin'), path.join(process.env.APPDATA || '', 'npm'), path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps'), path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude'), path.join(process.env.LOCALAPPDATA || '', 'Programs', 'codex')].filter(Boolean)
 export const SERVICES = {
   server: { file: 'server.mjs', args: [], label: '대화방 서버' },
   muse: { file: 'muse-bridge.mjs', args: ['run'], label: '뮤즈' },
@@ -27,7 +29,7 @@ const label = (k) => prefix() + (k === 'server' ? 'server' : k + '-bridge')
 
 // ---- 준비물 ----
 function which(cmd) {
-  const extra = WIN ? [path.join(process.env.APPDATA || '', 'npm')] : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+  const extra = WIN ? WIN_DIRS() : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
   for (const d of [...(process.env.PATH || '').split(path.delimiter), ...extra].filter(Boolean)) {
     for (const f of WIN ? [cmd + '.exe', cmd + '.cmd', cmd + '.bat'] : [cmd]) { const p = path.join(d, f); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p } catch {} }
   }
@@ -50,7 +52,7 @@ export const pickleLogged = () => fs.existsSync(path.join(HOME, 'pickle-session.
 export const dotsReady = () => { try { return !!JSON.parse(fs.readFileSync(path.join(HOME, 'dots.json'), 'utf8')).channel } catch { return false } }
 
 // ---- 자동 실행 등록 ----
-const envPath = () => [...new Set([path.dirname(NODE), asideState().bin ? path.dirname(asideState().bin) : '', ...(WIN ? [] : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].filter((d) => d && d !== '.'))].join(path.delimiter)   // 검수 낮음 1: 현재 폴더(.)는 넣지 않음
+const envPath = () => [...new Set([path.dirname(NODE), asideState().bin ? path.dirname(asideState().bin) : '', ...(WIN ? [...WIN_DIRS(), process.env.PATH || ''] : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].filter((d) => d && d !== '.'))].join(path.delimiter)   // 검수 낮음 1: 현재 폴더(.)는 넣지 않음
 const extraEnv = () => Object.fromEntries(['AGENTTALK_HOME', 'AGENTTALK_PORT', 'ASIDE_BIN'].filter((n) => process.env[n]).map((n) => [n, process.env[n]]))   // 기본과 다른 폴더·포트로 깔 때
 const plistPath = (k) => path.join(os.homedir(), 'Library/LaunchAgents', label(k) + '.plist')
 const unitPath = (k) => path.join(os.homedir(), '.config/systemd/user', label(k) + '.service')
