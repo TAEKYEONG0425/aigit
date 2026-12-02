@@ -223,7 +223,10 @@ http.createServer(async (q, s) => {
   try {
     if (![`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(q.headers.host)) throw bad('허용되지 않은 주소', 403)   // tsHost: Tailscale serve로 연 내 tailnet 주소(켰을 때만)
     const u = new URL(q.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
-    if (q.method === 'GET' && u.pathname === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'referrer-policy': 'no-referrer' }); return s.end(fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'ui-chat.html')) && !process.env.AGENTTALK_OLD_UI ? 'ui-chat.html' : 'ui.html'))) } // 새 대화 화면(12-01). 옛 화면: AGENTTALK_OLD_UI=1
+    if (q.method === 'GET' && u.pathname === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer' }); return s.end(fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'ui-chat.html')) && !process.env.AGENTTALK_OLD_UI ? 'ui-chat.html' : 'ui.html'))) } // 새 대화 화면(12-01). 옛 화면: AGENTTALK_OLD_UI=1
+    // PWA(12-02): 설치 정보와 서비스 워커. 방 주인 열쇠(?k=)가 맞을 때만 시작 주소에 열쇠를 넣는다(아이폰 홈 화면 앱은 Safari와 저장 공간이 따로라 열쇠를 다시 받아야 함)
+    if (q.method === 'GET' && u.pathname === '/manifest.webmanifest') { const k = u.searchParams.get('k') || ''; s.writeHead(200, { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-store' }); return s.end(JSON.stringify({ name: 'AIGIT', short_name: 'AIGIT', id: '/', start_url: same(k, OWNER) ? `/?k=${OWNER}` : '/', scope: '/', display: 'standalone', background_color: '#0a0a0a', theme_color: '#0a0a0a', icons: [{ src: '/assets/appiconsm.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/assets/appicon.png', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/assets/appicon.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] })) }
+    if (q.method === 'GET' && u.pathname === '/sw.js') { s.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'service-worker-allowed': '/' }); return s.end(fs.readFileSync(path.join(DIR, 'sw.js'))) }
     if (q.method === 'GET' && seg[0] === 'assets' && /^[a-z]+\.(png|svg)$/.test(seg[1] || '') && fs.existsSync(path.join(DIR, 'assets', seg[1]))) { s.writeHead(200, { 'content-type': seg[1].endsWith('.svg') ? 'image/svg+xml' : 'image/png', 'cache-control': 'max-age=86400' }); return s.end(fs.readFileSync(path.join(DIR, 'assets', seg[1]))) } // 하네스 아이콘(공개 그림)
     if (seg[0] !== 'api') throw bad('없는 주소', 404)
     if (seg[1] === 'hello') return send({ app: 'agenttalk', version: VERSION, dir: DIR, pid: process.pid })   // 판·자리: 플러그인이 새 판이면 옛 서버를 바꿔 띄운다
@@ -242,6 +245,11 @@ http.createServer(async (q, s) => {
       const S = await import('./setup.mjs'), name = String(body.name || '')
       try {
         if (q.method === 'GET' && !seg[2]) return send(await S.statusData())
+        if (seg[2] === 'star') { // GitHub 별(12-02): 처음 한 번만 묻고, 「예」일 때만 누른다
+          const St = await import('./star.mjs')
+          if (q.method === 'GET') return send({ ask: !St.asked(), url: St.URL })
+          if (q.method === 'POST') return send({ ok: true, ...(await St.answer(!!body.yes)) })
+        }
         if (seg[2] === 'tailscale') { // Tailscale(12-02): 상태·휴대폰에서 열기(serve)·QR·같은 tailnet PC 붙이기
           const T = await import('./tailscale.mjs')
           if (q.method === 'GET' && !seg[3]) return send(await T.status())

@@ -218,10 +218,18 @@ export async function statusData() {
 export function uninstall() { for (const k of Object.keys(SERVICES)) remove(k); return `자동 실행을 모두 뺐습니다. 대화 기록과 설정은 ${HOME}에 남아 있습니다.` }
 
 // ---- 터미널 ----
+// 설치(aigit setup) 끝에 한 번만: GitHub 별을 눌러 줄지 묻는다. 「y」일 때만 누른다(12-02)
+async function askStar() {
+  const St = await import('./star.mjs'); if (St.asked() || !process.stdin.isTTY) return
+  const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout })
+  const a = (await rl.question(`\n에이지트가 마음에 드시면 GitHub에서 별(★)을 눌러 주실래요? 내 GitHub 계정으로 ${St.URL} 에 별을 누릅니다. [y/N] `)).trim().toLowerCase(); rl.close()
+  const r = await St.answer(a === 'y' || a === 'yes' || a === 'ㅛ')
+  console.log(r.starred ? '별을 눌렀습니다. 고맙습니다!' : r.url ? `GitHub CLI(gh)로 누르지 못했습니다. 여기서 직접 눌러 주세요: ${r.url}` : '알겠습니다. 다시 묻지 않습니다.')
+}
 export async function run(a) {
   const [c, k] = a, say = (t) => t && console.log(t)
   try {
-    if (c === 'setup') return say(await setup())
+    if (c === 'setup') { say(await setup()); return askStar() }
     if (c === 'connect') return say(await connect(k, { interactive: true }))
     if (c === 'disconnect') return say(disconnect(k))
     if (c === 'uninstall') return say(uninstall())
