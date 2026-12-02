@@ -88,12 +88,63 @@ dialog[open]{display:flex;flex-direction:column}.dh{display:flex;align-items:cen
 input.txt{width:100%;height:32px;border:1px solid var(--input);border-radius:calc(var(--r) - 2px);background:var(--bg);color:var(--fg);padding:0 10px;font:inherit}
 @media(max-width:680px){.app{grid-template-columns:minmax(0,1fr)}main{display:none}.inroom .side{display:none}.inroom main{display:flex}.back{display:grid}}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}::-webkit-scrollbar-track{background:transparent}
+
+.lseg{display:flex;gap:6px}.empty{justify-items:stretch}.hm{display:block;width:0;min-width:100%}.hm .logo{display:block;width:100%;height:auto;color:var(--fg);fill:currentColor}.logo *{stroke:var(--logobg,var(--bg));stroke-linejoin:round;vector-effect:non-scaling-stroke}.hm .logo *{stroke-width:1px}#lt .logo *{stroke-width:1.1px}html.glass{--logobg:var(--gl)}.empty{gap:20px}
+/* ── 글래스(12-02 유건 「애플 오리지널 글래스모피즘 스타일과 컴포넌트들로 적용」): 브라우저로 열 때만(html.glass). 오르카 패널은 오르카 테마 그대로 ── */
+html.glass{--accent:var(--pri);--accfg2:var(--prifg);--wall:#f5f5f5;--gl:#fff;--glthick:#fff;--gl2:#f5f5f5;--glh:#ebebeb;--gsh:0 1px 2px rgba(0,0,0,.04),0 0 0 1px #e5e5e5;
+ --fg:#0a0a0a;--mutfg:#737373;--line:#e5e5e5;--input:#e5e5e5;--pop:#fff;--popfg:#0a0a0a;--mut:#f5f5f5;--acc:#f5f5f5;--accfg:#171717;--pri:#171717;--prifg:#fafafa;--r:14px}
+@media(prefers-color-scheme:dark){html.glass:not(.light){--wall:#0a0a0a;--gl:#171717;--glthick:#171717;--gl2:#262626;--glh:#2e2e2e;--gsh:0 0 0 1px #ffffff14;
+ --fg:#fafafa;--mutfg:#a3a3a3;--line:#ffffff1a;--input:#ffffff26;--pop:#171717;--popfg:#fafafa;--mut:#262626;--acc:#262626;--accfg:#fafafa;--pri:#e5e5e5;--prifg:#171717}}
+html.glass body{background:var(--wall) fixed;font:14px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo",Pretendard,sans-serif;letter-spacing:-.005em}
+html.glass .app{gap:12px;padding:12px;grid-template-columns:288px minmax(0,1fr)}
+/* 유리 판: 반투명 면 + 뒤 흐림 + 가장자리 빛(위가 밝고 아래로 옅어지는 테두리) */
+html.glass .side,html.glass main,html.glass dialog,html.glass .pop,html.glass .mn,html.glass .box{position:relative;background:var(--gl);box-shadow:var(--gsh);border:0}
+
+html.glass .side{border-radius:26px;border-right:0}
+html.glass main{border-radius:26px;overflow:hidden}
+html.glass .sideh{padding:16px 12px 10px 20px}html.glass #lt .logo{height:12px}
+/* 둥근 아이콘 단추 */
+html.glass .ib{width:34px;height:34px;border-radius:50%;color:var(--fg);background:var(--gl2);box-shadow:inset 0 0 0 .5px var(--rim2)}html.glass .ib:hover{background:var(--glh)}html.glass .ib svg.i{width:17px;height:17px;stroke-width:1.7}
+html.glass .hb{gap:6px}
+/* 방 목록 */
+html.glass #rooms{padding:2px 10px 10px}html.glass .room{padding:9px 40px 9px 10px;border-radius:16px;gap:12px}html.glass .room:hover{background:var(--acc)}
+html.glass .room.on{background:var(--glh);box-shadow:inset 0 0 0 .5px var(--rim2),0 1px 2px rgba(0,0,0,.06)}html.glass .room b{font-weight:600;font-size:14px}html.glass .room small{font-size:12px}
+html.glass .rlogo{width:32px;height:32px}html.glass .rlogo .hi{width:28px;height:28px}html.glass .rlogo.two .hi{width:21px;height:21px}
+html.glass .rw .badge{background:var(--accent);color:var(--accfg2);height:20px;min-width:20px;border-radius:10px;line-height:20px}
+html.glass .more{width:28px;height:28px;border-radius:50%}html.glass .more:hover{background:var(--glh)}
+html.glass .sidef{padding:10px 20px 16px}
+/* 머리줄·대화 */
+html.glass header{border-bottom:0;padding:14px 14px 10px 20px;min-height:60px;background:linear-gradient(var(--gl),transparent)}html.glass header h1{font-size:15px}
+html.glass .who{height:34px;padding:0 12px 0 8px;border:0;border-radius:17px;background:var(--gl2);box-shadow:inset 0 0 0 .5px var(--rim2)}html.glass .who:hover{background:var(--glh)}
+html.glass .log{padding:8px 20px 96px}html.glass .msg{grid-template-columns:24px minmax(0,1fr);gap:10px;margin:18px 0}html.glass .msg .hi{width:24px;height:24px}
+html.glass .me .bb{background:var(--glh);border-radius:22px 22px 8px 22px;padding:10px 14px;box-shadow:inset 0 0 0 .5px var(--rim2),0 1px 2px rgba(0,0,0,.05)}
+html.glass .md code{background:var(--mut);border-radius:6px}
+/* 입력창: 떠 있는 알약 유리(아래 대화가 비쳐 보임) */
+html.glass form.say{position:absolute;left:50%;bottom:0;translate:-50% 0;width:min(800px,100%);padding:12px 20px 18px;background:none}html.glass .mn{left:20px}
+html.glass .box{border-radius:28px;padding:8px 8px 8px 10px;min-height:52px;align-items:center}html.glass .box:focus-within{box-shadow:var(--gsh),0 0 0 1px var(--input)}
+html.glass .box textarea{font-size:14px;line-height:22px}
+html.glass .send{width:36px;height:36px;background:var(--accent);color:var(--accfg2);}html.glass .send svg.i{stroke-width:2.2}
+/* 버튼: 알약 */
+html.glass .btn{height:34px;padding:0 16px;border-radius:17px;border:0;background:var(--gl2);box-shadow:inset 0 0 0 .5px var(--rim2);font-weight:500}html.glass .btn:hover{background:var(--glh)}
+html.glass .btn.pri{background:var(--accent);color:var(--accfg2);}html.glass .btn.pri:hover{filter:brightness(1.05);opacity:1}
+/* 대화 상자·메뉴 */
+html.glass dialog{border-radius:30px;width:min(480px,calc(100vw - 24px))}html.glass dialog::backdrop{background:rgba(0,0,0,.18);}
+html.glass .dh{padding:20px 16px 8px 24px}html.glass .dh b{font-size:17px;font-weight:600}html.glass .pick{padding:4px 12px 12px}html.glass .df{border-top:0;padding:12px 16px 16px 24px}
+html.glass .row{border-radius:14px;min-height:40px;padding:8px 10px}html.glass .row:hover{background:var(--acc)}
+html.glass .pop{position:fixed}html.glass .mn{position:absolute}
+html.glass .pop,html.glass .mn{border-radius:18px;padding:6px;background:var(--glthick);}   /* 메뉴는 두꺼운 유리(뒤 글이 읽히지 않게) */html.glass .pop button.row,html.glass .mn .mi{border-radius:12px}
+/* 동그란 체크 */
+html.glass .cb{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--input);background:transparent}html.glass .cb:checked{background:var(--accent);border-color:var(--accent)}html.glass .cb:checked::after{border-color:var(--accfg2)}
+html.glass .set .srow+.srow{border-top-color:var(--line)}html.glass input.txt{height:36px;border-radius:18px;border:0;background:var(--mut);padding:0 14px}
+html.glass .pcard,html.glass .card{background:var(--gl2);border:0;box-shadow:inset 0 0 0 .5px var(--rim2);border-radius:20px}
+html.glass ::-webkit-scrollbar-thumb{background:rgba(127,127,127,.25)}
+@media(max-width:680px){html.glass .app{padding:0;gap:0}html.glass .side,html.glass main{border-radius:0}}
 </style>
 </head>
 <body>
 <div class="app" id="app">
   <aside class="side">
-    <div class="sideh"><b id="lt"></b><span class="hb"><button class="ib" id="gear" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="ib" id="new" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></span></div>
+    <div class="sideh"><b id="lt"></b><span class="hb"><button class="ib" id="gear" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="ib" id="new" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M18.4 3.6a2 2 0 0 1 2.9 2.9L13 14.8l-3.6.8.8-3.6z"/></svg></button></span></div>
     <div id="rooms"></div>
     <div class="sidef" id="desk"></div>
   </aside>
@@ -103,7 +154,7 @@ input.txt{width:100%;height:32px;border:1px solid var(--input);border-radius:cal
       <div class="t"><h1 id="title"></h1></div>
       <button class="who" id="who" type="button"><span class="stack" id="stack"></span><span id="cnt"></span></button>
     </header>
-    <div class="log" id="log"><div class="empty" id="empty"><svg class="i" viewBox="0 0 24 24" style="width:24px;height:24px"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><button class="btn pri" id="new2" type="button"></button></div></div>
+    <div class="log" id="log"><div class="empty" id="empty"><span class="hm" id="hm"></span><button class="btn pri" id="new2" type="button"></button></div></div>
     <form class="say" id="say" hidden><div class="mn" id="mn" hidden role="listbox"></div><div class="att" id="att" hidden></div><div class="box"><button class="ib attb" id="attb" type="button"><svg class="i" viewBox="0 0 24 24"><path d="m21.4 11.6-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg></button><input type="file" id="file" multiple hidden><textarea id="text" rows="1"></textarea><button class="send" id="go" type="submit"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></form>
   </main>
 </div>
@@ -112,17 +163,17 @@ input.txt{width:100%;height:32px;border:1px solid var(--input);border-radius:cal
 <div class="pop" id="pop" hidden></div>
 <script>
 // ---- 언어: 오르카 설정(패널) 또는 브라우저 언어를 따른다 ----
-const LANG=((new URLSearchParams(location.search).get('lang'))||(window.orca&&orca.locale)||navigator.language||'ko').toLowerCase().startsWith('ko')?'ko':'en'   // ?lang=en|ko 로 직접 정할 수도 있다
-const S={ko:{rooms:'대화',newc:'새 대화',dotsNeed:'슬랙으로 내 닷과 대화합니다',slackTok:'슬랙 사용자 토큰 (xoxp-…)',next:'다음',noDm:'앱과의 DM이 없습니다. 슬랙에서 닷에게 먼저 말을 걸어 주세요.',setT:'설정',agents:'에이전트',tools:'다른 도구',server:'대화방 서버',connect:'연결',disconnect:'빼기',connected:'연결됨',notInst:'설치 안 됨',recheck:'다시 확인',autoOn:'로그인할 때 자동으로 켜짐',autoOff:'로그인할 때 자동으로 켜기',turnOn:'켜기',phone:'휴대폰 번호',getCode:'문자 받기',codeSent:'문자로 온 코드를 넣어 주세요',verify:'확인',needLogin:'피클 계정으로 로그인합니다',loading:'확인하는 중…',srvOn:'켜짐',first:'에이전트를 골라 첫 대화를 시작하세요',pickT:'새 대화',open:'열기',sel:n=>n?`${n}명 선택`:'에이전트를 고르세요',none:'초대할 수 있는 세션이 없습니다',noconn:'연결 안 됨',members:'참가자',ph:'메시지 입력',phAt:'메시지 입력 · @이름으로 지목',me:'나',typing:n=>`${n} 답하는 중`,desk:'Claude 앱 세션 초대 꺼짐',deskOk:'',disc:'연결 끊김',rename:'이름 바꾸기',unread:n=>`안 읽은 메시지 ${n}개`,pin:'고정',unpin:'고정 해제',plugOn:'다른 도구에 보이기',plugOff:'다른 도구에서 숨기기',kick:'내보내기',addT:'참가자 추가',add:'추가',inRoom:'참여 중',del:'삭제',save:'저장',cancel:'취소',archive:'보관',unarchive:'보관 해제',archived:n=>`보관된 대화 ${n}`,delQ:'이 대화를 지울까요?',ok:'대기',busy:'일하는 중',bad:'확인 필요',off:'쉬는 중',invited:'초대 중',left:'나감',absent:'오지 않음',needDesk:'소집 담당 필요',
+let LANG=((new URLSearchParams(location.search).get('lang'))||(()=>{try{return localStorage.lang}catch{}})()||(window.orca&&orca.locale)||navigator.language||'ko').toLowerCase().startsWith('ko')?'ko':'en'   // ?lang=en|ko 로 직접 정할 수도 있다
+const SS={ko:{rooms:'대화',newc:'새 대화',dotsNeed:'슬랙으로 내 닷과 대화합니다',slackTok:'슬랙 사용자 토큰 (xoxp-…)',next:'다음',noDm:'앱과의 DM이 없습니다. 슬랙에서 닷에게 먼저 말을 걸어 주세요.',setT:'설정',agents:'에이전트',tools:'다른 도구',server:'대화방 서버',langT:'언어',connect:'연결',disconnect:'빼기',connected:'연결됨',notInst:'설치 안 됨',recheck:'다시 확인',autoOn:'로그인할 때 자동으로 켜짐',autoOff:'로그인할 때 자동으로 켜기',turnOn:'켜기',phone:'휴대폰 번호',getCode:'문자 받기',codeSent:'문자로 온 코드를 넣어 주세요',verify:'확인',needLogin:'피클 계정으로 로그인합니다',loading:'확인하는 중…',srvOn:'켜짐',first:'에이전트를 골라 첫 대화를 시작하세요',pickT:'새 대화',open:'열기',sel:n=>n?`${n}명 선택`:'에이전트를 고르세요',none:'초대할 수 있는 세션이 없습니다',noconn:'연결 안 됨',members:'참가자',ph:'메시지 입력',phAt:'메시지 입력 · @이름으로 지목',me:'나',typing:n=>`${n} 답하는 중`,desk:'Claude 앱 세션 초대 꺼짐',deskOk:'',disc:'연결 끊김',rename:'이름 바꾸기',unread:n=>`안 읽은 메시지 ${n}개`,pin:'고정',unpin:'고정 해제',plugOn:'다른 도구에 보이기',plugOff:'다른 도구에서 숨기기',kick:'내보내기',addT:'참가자 추가',add:'추가',inRoom:'참여 중',del:'삭제',save:'저장',cancel:'취소',archive:'보관',unarchive:'보관 해제',archived:n=>`보관된 대화 ${n}`,delQ:'이 대화를 지울까요?',ok:'대기',busy:'일하는 중',bad:'확인 필요',off:'쉬는 중',invited:'초대 중',left:'나감',absent:'오지 않음',needDesk:'소집 담당 필요',
 card:{choice:'선택',approval:'승인 요청',otp:'인증번호',login:'로그인',browser:'피클 브라우저',card:'카드'},cs:{pending:'',sending:'보내는 중',answered:'답함',expired:'만료됨'},done:'다 했어요',reopen:'다시 열어 달라고 하기',openB:'피클 브라우저 열기',send:'보내기',code:'코드',loginNote:'아이디·비밀번호 로그인은 휴대폰 피클 앱에서 해 주세요. 비밀번호는 휴대폰 안에서 암호화돼 저장돼요.',loginWith:n=>`${n}로 로그인`,loginT:s=>`${s} 로그인`,forgot:'로그인 정보가 기억나지 않으시나요?',forgotT:['아이디가 기억나지 않아요','비밀번호를 모르겠어요'],otpQ:'인증번호가 필요해요',loginQ:s=>`${s} 로그인이 필요해요`},
-en:{rooms:'Chats',newc:'New chat',dotsNeed:'Talks to your dot through Slack',slackTok:'Slack user token (xoxp-…)',next:'Next',noDm:'No app DMs found. Message your dot in Slack first.',setT:'Settings',agents:'Agents',tools:'Other tools',server:'Chat server',connect:'Connect',disconnect:'Remove',connected:'Connected',notInst:'Not installed',recheck:'Check again',autoOn:'Starts when you log in',autoOff:'Start when you log in',turnOn:'Turn on',phone:'Phone number',getCode:'Send code',codeSent:'Enter the code from the text message',verify:'Verify',needLogin:'Sign in with your Pickle account',loading:'Checking…',srvOn:'Running',first:'Pick agents to start your first chat',pickT:'New chat',open:'Open',sel:n=>n?`${n} selected`:'Pick agents',none:'No sessions to invite',noconn:'Not connected',members:'Members',ph:'Message',phAt:'Message · @name to mention',me:'Me',typing:n=>`${n} is replying`,desk:'Claude app invites off',deskOk:'',disc:'Disconnected',rename:'Rename',unread:n=>`${n} unread`,pin:'Pin',unpin:'Unpin',plugOn:'Show to other tools',plugOff:'Hide from other tools',kick:'Remove',addT:'Add people',add:'Add',inRoom:'In chat',del:'Delete',save:'Save',cancel:'Cancel',archive:'Archive',unarchive:'Unarchive',archived:n=>`Archived ${n}`,delQ:'Delete this chat?',ok:'Ready',busy:'Working',bad:'Needs attention',off:'Resting',invited:'Invited',left:'Left',absent:'Didn\'t join',needDesk:'Needs desk',
-card:{choice:'Choice',approval:'Approval',otp:'Code',login:'Login',browser:'Pickle browser',card:'Card'},cs:{pending:'',sending:'Sending',answered:'Answered',expired:'Expired'},done:'Done',reopen:'Ask to reopen',openB:'Open Pickle browser',send:'Send',code:'Code',loginNote:'Sign in with ID and password in the Pickle app on your phone. The password is encrypted on the phone.',loginWith:n=>`Continue with ${n}`,loginT:s=>`Sign in to ${s}`,forgot:'Can\'t remember your login?',forgotT:['아이디가 기억나지 않아요','비밀번호를 모르겠어요'],otpQ:'A verification code is needed',loginQ:s=>`Sign in to ${s}`}}[LANG]
-document.documentElement.lang=LANG;document.title=LANG==='ko'?'에이지트':'AIGIT'
+en:{rooms:'Chats',newc:'New chat',dotsNeed:'Talks to your dot through Slack',slackTok:'Slack user token (xoxp-…)',next:'Next',noDm:'No app DMs found. Message your dot in Slack first.',setT:'Settings',agents:'Agents',tools:'Other tools',server:'Chat server',langT:'Language',connect:'Connect',disconnect:'Remove',connected:'Connected',notInst:'Not installed',recheck:'Check again',autoOn:'Starts when you log in',autoOff:'Start when you log in',turnOn:'Turn on',phone:'Phone number',getCode:'Send code',codeSent:'Enter the code from the text message',verify:'Verify',needLogin:'Sign in with your Pickle account',loading:'Checking…',srvOn:'Running',first:'Pick agents to start your first chat',pickT:'New chat',open:'Open',sel:n=>n?`${n} selected`:'Pick agents',none:'No sessions to invite',noconn:'Not connected',members:'Members',ph:'Message',phAt:'Message · @name to mention',me:'Me',typing:n=>`${n} is replying`,desk:'Claude app invites off',deskOk:'',disc:'Disconnected',rename:'Rename',unread:n=>`${n} unread`,pin:'Pin',unpin:'Unpin',plugOn:'Show to other tools',plugOff:'Hide from other tools',kick:'Remove',addT:'Add people',add:'Add',inRoom:'In chat',del:'Delete',save:'Save',cancel:'Cancel',archive:'Archive',unarchive:'Unarchive',archived:n=>`Archived ${n}`,delQ:'Delete this chat?',ok:'Ready',busy:'Working',bad:'Needs attention',off:'Resting',invited:'Invited',left:'Left',absent:'Didn\'t join',needDesk:'Needs desk',
+card:{choice:'Choice',approval:'Approval',otp:'Code',login:'Login',browser:'Pickle browser',card:'Card'},cs:{pending:'',sending:'Sending',answered:'Answered',expired:'Expired'},done:'Done',reopen:'Ask to reopen',openB:'Open Pickle browser',send:'Send',code:'Code',loginNote:'Sign in with ID and password in the Pickle app on your phone. The password is encrypted on the phone.',loginWith:n=>`Continue with ${n}`,loginT:s=>`Sign in to ${s}`,forgot:'Can\'t remember your login?',forgotT:['아이디가 기억나지 않아요','비밀번호를 모르겠어요'],otpQ:'A verification code is needed',loginQ:s=>`Sign in to ${s}`}};let S=SS[LANG]
 const $=i=>document.getElementById(i),E=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 // ---- 서버 요청: 오르카 패널이면 워커를 거치고, 브라우저면 직접(방 주인 열쇠는 주소 #열쇠로 한 번 받아 저장) ----
 let T='';try{T=localStorage.t||''}catch{}
 if(/^#[0-9a-f]{48}$/.test(location.hash)){T=location.hash.slice(1);try{localStorage.t=T}catch{};history.replaceState(0,'',location.pathname)}
 const PANEL=!!(window.orca&&orca.plugin)
+if(!PANEL&&new URLSearchParams(location.search).get('glass')!=='0')document.documentElement.classList.add('glass')   // 브라우저에서만 글래스(12-02)
 async function api(p,b){if(PANEL){const r=await orca.plugin.request('at',b===undefined?{path:p}:{path:p,body:b});if(!r.ok)throw Error(r.data&&r.data.error||S.disc);return r.data}
 const r=await fetch('/api/'+p,{method:b===undefined?'GET':'POST',headers:{'x-agenttalk':T,'content-type':'application/json'},body:b===undefined?undefined:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
 const ASSET=PANEL?'assets/':'/assets/',IMG={}
@@ -190,15 +241,16 @@ const tm=t=>new Date(t).toLocaleTimeString(LANG==='ko'?'ko-KR':'en-US',{hour:'nu
 // ---- 상태 ----
 const EMPTY=$('empty')   // 방을 열면 DOM에서 빠지므로 처음에 붙잡아 둔다(12-01: 목록으로 돌아올 때 「null」이 찍힘)
 let cur=null,last='',rl='',D=false,R=null
+function labels(){document.documentElement.lang=LANG;document.title=LANG==='ko'?'에이지트':'AIGIT';$('lt').title=S.rooms;if(!$('lt').querySelector('svg'))$('lt').textContent=S.rooms;$('new2').textContent=S.newc;$('dt').textContent=S.pickT;$('open').textContent=S.open;$('new').title=$('new').ariaLabel=S.newc;$('cnt').title=S.members;$('st').textContent=S.setT;if($('text'))$('text').placeholder=R&&R.people.length>1?S.phAt:S.ph}
 $('lt').textContent=S.rooms;
 // 패널 머리 로고: assets/aigit.svg가 있으면 글자 대신 넣는다.
 // 그림 안의 색은 모두 currentColor로 바꿔 패널 글자색(테마)을 따른다. 파일이 없으면 「대화」 글자 그대로
 fetch(ASSET+'aigit.svg?v='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():null).then(t=>{if(!t)return;const d=new DOMParser().parseFromString(t,'image/svg+xml').documentElement;if(!d||d.tagName.toLowerCase()!=='svg')return
 d.querySelectorAll('script,foreignObject,style,title,animate,set,animateTransform,animateMotion').forEach(x=>x.remove());for(const x of [d,...d.querySelectorAll('*')]){for(const a of [...x.attributes]){if(/^on/i.test(a.name)||/href/i.test(a.name)&&!/^#/.test(a.value))x.removeAttribute(a.name);else if((a.name==='fill'||a.name==='stroke')&&a.value!=='none')x.setAttribute(a.name,'currentColor');else if(a.name==='style')x.setAttribute('style',a.value.replace(/(fill|stroke)\s*:\s*(?!none)[^;]+/g,'$1:currentColor'))}}
-if(!d.getAttribute('viewBox')&&d.getAttribute('width')&&d.getAttribute('height'))d.setAttribute('viewBox',`0 0 ${parseFloat(d.getAttribute('width'))} ${parseFloat(d.getAttribute('height'))}`);d.removeAttribute('width');d.removeAttribute('height');d.setAttribute('class','logo');d.setAttribute('role','img');d.setAttribute('aria-label','AIGIT');$('lt').replaceChildren(d);$('lt').title=S.rooms}).catch(()=>{});$('new2').textContent=S.newc;$('dt').textContent=S.pickT;$('open').textContent=S.open;$('new').title=$('new').ariaLabel=S.newc;$('cnt').title=S.members
+if(!d.getAttribute('viewBox')&&d.getAttribute('width')&&d.getAttribute('height'))d.setAttribute('viewBox',`0 0 ${parseFloat(d.getAttribute('width'))} ${parseFloat(d.getAttribute('height'))}`);d.removeAttribute('width');d.removeAttribute('height');d.setAttribute('class','logo');d.setAttribute('role','img');d.setAttribute('aria-label','AIGIT');$('lt').replaceChildren(d);$('hm').replaceChildren(d.cloneNode(true));$('lt').title=S.rooms}).catch(()=>{});labels()
 const nm=r=>r.title||(r.kind==='chat'?r.people.filter(p=>p.state!=='left').map(p=>pn(p.name,p.machine)).join(', '):r.topic)
 let ARC=false,EDIT=null
-async function rooms(){const j=await api('rooms');D=j.desk;const pk=JSON.stringify(j.profiles||{});if(pk!==JSON.stringify(PROF)){PROF=j.profiles||{};rl='';last=''}$('desk').textContent=D?S.deskOk:S.desk;const vis=j.rooms.filter(r=>!r.archived),arc=j.rooms.filter(r=>r.archived),k=JSON.stringify([cur,ARC,EDIT,j.rooms.map(r=>[r.id,r.title,r.topic,r.status,r.count,r.hs,r.archived,r.pin,r.lastAt,r.plugins,r.id===cur?0:r.unread])]);if(k===rl||EDIT||DRAG)return;rl=k;LIST=j.rooms
+async function rooms(){const j=await api('rooms');D=j.desk;const pk=JSON.stringify(j.profiles||{});if(pk!==JSON.stringify(PROF)){PROF=j.profiles||{};rl='';last=''}$('desk').textContent='';const vis=j.rooms.filter(r=>!r.archived),arc=j.rooms.filter(r=>r.archived),k=JSON.stringify([cur,ARC,EDIT,j.rooms.map(r=>[r.id,r.title,r.topic,r.status,r.count,r.hs,r.archived,r.pin,r.lastAt,r.plugins,r.id===cur?0:r.unread])]);if(k===rl||EDIT||DRAG)return;rl=k;LIST=j.rooms
 const at=r=>r.lastAt||r.createdAt,dk=r=>new Date(at(r)).toDateString(),same={};   // 날짜·시간은 마지막으로 메시지를 주고받은 때(12-01)
 for(const r of j.rooms)same[dk(r)]=(same[dk(r)]||0)+1   // 같은 날짜가 둘 이상이면 시간도(12-01)
 const row=r=>{const w=E('div','rw'),b=E('button','room'+(r.id===cur?' on':''));b.type='button';const hs=[...new Set(r.hs||[])].slice(0,2),lg=E('span','rlogo'+(hs.length>1?' two':''));lg.append(...hs.map(h=>hicon(h,'')));const tx=E('span','tx');b.append(lg,tx);const sm=E('small','',new Date(at(r)).toLocaleDateString(LANG==='ko'?'ko-KR':'en-US',{month:'numeric',day:'numeric'})+(same[dk(r)]>1?' '+tm(at(r)):'')+' · '+r.count+(LANG==='ko'?'명':''));if(r.pin){const pi=E('span','pin');pi.title=S.pin;pi.innerHTML=PIN;sm.prepend(pi)}tx.append(E('b','',r.title||r.topic),sm)
@@ -340,6 +392,7 @@ const tl=E('div','sec');tl.append(E('h3','',S.tools))
 for(const [k,t] of Object.entries(SET.tools)){let right;if(SBUSY===k)right=busy(k);else if(t.connected){const w=E('span','on');w.append(E('span','dot ok'),S.connected,cbtn(S.disconnect,0,()=>act('disconnect',{name:k},k)));right=w}else if(t.found)right=cbtn(S.connect,1,()=>act('connect',{name:k},k))
 tl.append(srow(k,t.label,t.found||t.connected?null:S.notInst,right));if(SMSG&&SMSG.k===k)tl.append(E('div','smsg'+(SMSG.bad?' bad':''),SMSG.t))}
 out.push(tl)
+{const lg=E('div','sec');lg.append(E('h3','',S.langT));const r=E('div','srow'),seg=E('div','lseg');for(const [k,t] of [['ko','한국어'],['en','English']]){const b=E('button','btn'+(LANG===k?' pri':''),t);b.type='button';b.onclick=()=>{if(LANG===k)return;try{localStorage.lang=k}catch{}const u=new URL(location.href);if(u.searchParams.has('lang')){u.searchParams.delete('lang');history.replaceState(0,'',u.pathname+u.search+u.hash)}LANG=k;S=SS[k];labels();rl='';last='';drawSet();tick()};seg.append(b)}r.append(seg);lg.append(r);out.push(lg)}
 const sv=E('div','sec');sv.append(E('h3','',S.server));const on=SET.server.autostart;sv.append(srow('aigit','AIGIT'+(SET.server.version?' '+SET.server.version:''),on?S.autoOn:S.autoOff,SBUSY==='server'?busy('server'):on?(()=>{const w=E('span','on');w.append(E('span','dot ok'),S.srvOn);return w})():cbtn(S.turnOn,1,()=>act('autostart',{},'server'))));if(SMSG&&SMSG.k==='server')sv.append(E('div','smsg'+(SMSG.bad?' bad':''),SMSG.t));out.push(sv)
 if(SMSG&&!SMSG.k&&SMSG.t)out.push(E('div','smsg'+(SMSG.bad?' bad':''),SMSG.t))
 $('set').replaceChildren(...out)}

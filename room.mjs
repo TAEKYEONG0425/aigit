@@ -169,7 +169,8 @@ export function chatAdd(r, w) {
 // 부름을 받은 참가자는 모두 바로 「답하는 중(r.active)」에 들어가고, 답이 오는 대로 방에 올라간다. r.queue는 아직 들어오지 않았거나 답하는 도중 새 글이 온 사람(답한 뒤 다시 받음).
 // r.turn·r.turnAt은 옛 화면·명령을 위해 답하는 중인 사람 하나를 가리키게만 둔다.
 const active = (r) => { if (!r.active) { r.active = {}; if (r.turn) r.active[r.turn] = r.turnAt || Date.now() } return r.active }   // 옛 형식(차례 하나)으로 저장된 방은 그 사람부터 옮겨 담는다
-function syncTurn(r) { const ids = Object.keys(active(r)); r.turn = ids[0] || null; r.turnAt = r.turn ? active(r)[r.turn] : 0 }
+// 숫자로만 된 id는 Object.keys에서 앞으로 정렬되므로 넣은 순서를 믿지 않는다: 먼저 부름 받은 사람, 같은 때면 방 참가자 순서(12-02)
+function syncTurn(r) { const a = active(r), at = (id) => r.people.findIndex((p) => p.id === id); const ids = Object.keys(a).sort((x, y) => (a[x] - a[y]) || (at(x) - at(y))); r.turn = ids[0] || null; r.turnAt = r.turn ? a[r.turn] : 0 }
 function activate(r, id) {   // 바로 차례를 준다. 이미 답하는 중이면 답한 뒤 다시 받게 줄에 남긴다. 아직 안 들어온 사람은 들어오면 받는다
   const p = person(r, id); if (!live(p) || p.machine === 'tool') return
   if (active(r)[id] || p.state === 'invited') { if (!r.queue.includes(id)) r.queue.push(id); return }
