@@ -80,3 +80,19 @@ export async function addPeer(dns, label) {
   fs.writeFileSync(f + '.tmp', JSON.stringify(c, null, 2), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
   return m
 }
+
+// 웹 연결(12-02): 피클 같은 클라우드 에이전트가 들어올 공개 https 주소. Tailscale Funnel로 「손님 화면 포트」만 공개한다(방 주인 화면·API 포트는 공개하지 않음)
+const FUNNEL = 8443   // Funnel이 허용하는 포트(443·8443·10000) 가운데 하나. 443은 다른 용도로 비워 둔다
+export async function funnelState() {
+  const st = await status(); if (!st.installed) return { available: false, why: 'Tailscale이 설치되어 있지 않습니다' }
+  if (!st.running) return { available: false, why: 'Tailscale이 꺼져 있습니다' }
+  const j = JSON.parse((await ts(['status', '--json'], 8000)).out || '{}'), caps = JSON.stringify(j.Self?.Capabilities || j.Self?.CapMap || {})
+  return /funnel/.test(caps) ? { available: true, url: `https://${st.self.dns}:${FUNNEL}/` } : { available: false, why: 'Tailscale 관리 화면에서 이 기기의 Funnel을 허용해 주세요(Access controls → nodeAttrs "funnel")' }
+}
+export async function funnelOn(localPort) {
+  const f = await funnelState(); if (!f.available) throw new Error(f.why)
+  const r = await ts(['funnel', '--bg', `--https=${FUNNEL}`, `http://127.0.0.1:${localPort}`], 30000)
+  if (r.code !== 0) throw new Error(`공개 주소를 열지 못했습니다: ${(r.err || r.out).trim().slice(0, 300)}`)
+  return f.url
+}
+export async function funnelOff() { await ts(['funnel', `--https=${FUNNEL}`, 'off'], 15000) }   // 우리가 연 공개 포트만 닫는다

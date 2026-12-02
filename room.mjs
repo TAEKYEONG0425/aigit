@@ -192,13 +192,13 @@ export function chatSay(r, p, text) {
   done(r, p)
   for (const id of called(r, text).filter(turnable(r))) if (id !== p.id && r.hops < HOPS) { r.hops++; activate(r, id) }
 }
-export function chatPost(r, p, text) {   // 플러그인 참가자: 차례 없이 말하고, @로 부른 사람에게 차례를 준다
+export function chatPost(r, p, text, { wake = true } = {}) {   // 플러그인 참가자: 차례 없이 말하고, @로 부른 사람에게 차례를 준다(wake false: 공개 웹 손님 글은 아무도 깨우지 않음)
   if (p.machine !== 'tool') throw new Error('차례를 받는 참가자는 say를 씁니다')
   if (p.state === 'left') throw new Error('대화방에서 나온 상태입니다')
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, p.name, text, 'talk', p.id)
   r.hops = 0
-  for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) activate(r, id)
+  if (wake) for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) activate(r, id)
 }
 export function chatPass(r, p) { if (!active(r)[p.id]) throw new Error('지금은 차례가 아닙니다'); p.seen = p.given; p.strikes = 0; r.queue = r.queue.filter((x) => x !== p.id); done(r, p) }
 export function chatJoin(r, p) {

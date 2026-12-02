@@ -12,6 +12,7 @@ import { settings } from './settings.mjs'
 import { localPeers } from './peers.mjs'
 import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
+import { startWebGuest, webStore, WEB_MUX } from './webguest.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -81,7 +82,7 @@ async function peerList() { // PC별로: 이 PC = Claude 세션 + 오르카 + �
   const [base, orca] = await Promise.all([peerCache.list ? Promise.resolve(peerCache.list) : refreshPeers(), orcaSessions()])
   if (Date.now() - peerCache.at > 12000) refreshPeers()
   const l = base.map((m) => ({ ...m, sessions: [...m.sessions] }))
-  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS }))]
+  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
   return l
 }
 const tunnels = new Map(), tried = new Map()
@@ -155,7 +156,7 @@ function pushOne(r, p, at) {
     else if (p.error === '오르카로 알리지 못함') { p.error = null; save(r); bump(r) }
   })
 }
-const selfCodes = (list, r) => list.filter((p) => p.machine === 'tool' && p.state !== 'left').map((p) => ({ pid: p.id, name: p.name, code: `${PORT}.${r.id}.${p.token}` }))
+const selfCodes = (list, r) => list.filter((p) => p.machine === 'tool' && p.mux !== WEB_MUX && p.state !== 'left').map((p) => ({ pid: p.id, name: p.name, code: `${PORT}.${r.id}.${p.token}` }))
 const FILETYPE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', csv: 'text/csv; charset=utf-8', json: 'application/json', zip: 'application/zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', hwp: 'application/x-hwp', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav' }
 const UPS = new Map(); setInterval(() => { for (const [k, u] of UPS) if (Date.now() - u.at > 10 * 60e3) UPS.delete(k) }, 60e3).unref()
 // 안 읽은 글 수: 방 주인이 마지막으로 그 방을 연 뒤 다른 참가자가 올린 글·카드. 안내·내 글은 세지 않는다
@@ -182,6 +183,8 @@ const asideMachine = () => ({ id: ASIDE, label: '어사이드', error: null, ses
 const DOTS = 'dots'; let dotsSeen = 0
 const dotsCfg = () => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'dots.json'), 'utf8')) } catch { return null } }
 const dotsMachine = () => { const c = dotsCfg(); return { id: DOTS, label: 'Dots', error: null, sessions: c?.channel ? [{ name: 'Dots - ' + (c.name || 'Dot'), status: Date.now() - dotsSeen < 35000 ? 'idle' : 'resting', program: true }] : [] } }
+const WEB = 'web', WEBS = webStore(HOME)   // 웹 연결(12-02): 공개 https 화면에 로그인해 쓰는 에이전트(피클의 「내가 쓰는 서비스 연결」). 초대하면 아무 때나 말하는 참가자(tool, mux 웹 연결)로 들어간다
+const webMachine = () => { const c = WEBS.read(); return { id: WEB, label: '웹 연결', error: null, sessions: c.on && c.hash ? [{ name: c.name, key: 'web:guest', harness: 'pickle', mux: WEB_MUX, status: 'idle', program: true }] : [] } }
 const TOOL = 'toolrun'; let toolSeen = 0, toolList = []   // 도구 다리(12-02): Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 그 도구를 돌린다
 const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: Date.now() - toolSeen < 60000 ? toolList.map((x) => ({ name: x.name, tool: x.tool, harness: x.harness, status: 'idle', program: true })) : [] })
 const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL])
@@ -255,6 +258,20 @@ http.createServer(async (q, s) => {
           const St = await import('./star.mjs')
           if (q.method === 'GET') return send({ ask: !St.asked(), url: St.URL })
           if (q.method === 'POST') return send({ ok: true, ...(await St.answer(!!body.yes)) })
+        }
+        if (seg[2] === 'update') { // 업데이트(12-02): 최신 판 확인(GET) · 버튼으로 받아 넣고 다시 띄우기(POST)
+          const U = await import('./update.mjs')
+          if (q.method === 'GET') return send(await U.check())
+          if (q.method === 'POST') { const r = await U.apply(); send({ ok: true, ...r }); U.watch({ target: r.prev.replace(/\.prev$/, ''), prev: r.prev, ver: r.to.version, port: PORT, restart: S.serverRestartCmd() }); setTimeout(() => S.restartAll(), 500); return }
+        }
+        if (seg[2] === 'web') { // 웹 연결(12-02): 켜기·끄기(공개 주소는 Tailscale Funnel로 손님 화면 포트만), 새 비밀번호(한 번만 보여 줌)
+          const T = await import('./tailscale.mjs'), c = WEBS.read()
+          if (q.method === 'GET' && !seg[3]) return send({ on: !!c.on, name: c.name, user: c.user, hasPass: !!c.hash, url: c.url || null, funnel: await T.funnelState() })
+          if (q.method === 'POST' && seg[3] === 'on') {
+            if (body.on) { const url = await T.funnelOn(PORT + 20); const n = WEBS.read(); n.on = true; n.url = url; if (body.name) n.name = String(body.name).trim().slice(0, 30) || n.name; WEBS.write(n); peerCache.at = 0; const pass = WEBS.newPass(); return send({ ok: true, url, user: n.user, pass }) }   // 켤 때마다 새 비밀번호(한 번만 보임)
+            await T.funnelOff(); const n = WEBS.read(); n.on = false; n.url = null; n.sessions = []; WEBS.write(n); peerCache.at = 0; return send({ ok: true })
+          }
+          if (q.method === 'POST' && seg[3] === 'pass') return send({ ok: true, user: c.user, pass: WEBS.newPass() })
         }
         if (seg[2] === 'tailscale') { // Tailscale(12-02): 상태·휴대폰에서 열기(serve)·QR·같은 tailnet PC 붙이기
           const T = await import('./tailscale.mjs')
@@ -359,6 +376,10 @@ http.createServer(async (q, s) => {
         if (want.length < 1 || want.length > 10) throw bad('에이전트를 1~10명 골라 주세요')
         const all = (await peerList()).flatMap((m) => m.sessions), picked = []
         for (const w of want) {
+        if (w.machine === WEB) { // 웹 연결 참가자: 방 주인 화면에서만. 차례를 막지 않는 참가자로 넣는다
+          if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403)
+          const c = WEBS.read(); if (!c.on || !c.hash) throw bad('웹 연결이 꺼져 있습니다')
+          const name = toolName(c.name, picked); if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: 'pickle', mux: WEB_MUX }); continue }
         if (w.machine === 'tool') { // 플러그인 참가자(Claude Code·Codex·agy 등의 에이지트 MCP). 이름은 부르는 쪽이 정함
           const name = toolName(w.name, picked)
           if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: String(w.harness || 'tool').slice(0, 20), mux: '플러그인' }); continue }
@@ -419,6 +440,7 @@ http.createServer(async (q, s) => {
       if (r.people.filter((p) => p.state !== 'left').length + want.length > 12) throw bad('한 방에는 12명까지입니다')
       const all = (await peerList()).flatMap((m) => m.sessions), added = []
       for (const w of want) {
+        if (w.machine === WEB) { if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403); const c = WEBS.read(); if (!c.on || !c.hash) throw bad('웹 연결이 꺼져 있습니다'); const back = r.people.find((x) => x.machine === 'tool' && x.mux === WEB_MUX); const p = R.chatAdd(r, { key: 'tool:' + (back?.name || c.name), name: back?.name || toolName(c.name, r.people), machine: 'tool', harness: 'pickle', mux: WEB_MUX }); if (p) added.push(p); continue }
         if (w.machine === 'tool') { const name = toolName(w.name, r.people); const p = R.chatAdd(r, { key: 'tool:' + name, name, machine: 'tool', harness: String(w.harness || 'tool').slice(0, 20), mux: '플러그인' }); if (p) added.push(p); continue }
         const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
         if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
@@ -484,7 +506,7 @@ http.createServer(async (q, s) => {
     }
     throw bad('없는 동작', 404)
   } catch (e) { send({ error: e.message, ...(e.code && typeof e.code === 'string' && /^[a-z_]+$/.test(e.code) ? { code: e.code } : {}) }, e.c || 400) }   // code: 화면이 고른 언어로 바꿔 보여 줄 오류(12-02)
-}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers()
+}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인' })
   if (CFG.office?.enabled !== false && !process.env.AGENTTALK_NO_OFFICE) office = startOfficeSync({ cfg: CFG.office || {}, rooms: () => [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt), peers: () => Promise.all(machines.map(peersOf)), desk: () => desks.size > 0 || Date.now() - deskSeen < 35000,
     exec: async (p, body) => { const x = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'x-agenttalk': OWNER, 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || `HTTP ${x.status}`); return j } }) })
 for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { office?.stop(); for (const c of tunnels.values()) c.kill(); process.exit(0) })
