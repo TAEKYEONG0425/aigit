@@ -115,7 +115,7 @@ function onEvent(e) {
   if (d.kind === 'user' && d.seq > turn.sentSeq) taken.add(d.seq)
   if (d.kind === 'subagent' && d.seq > turn.sentSeq) turn.notes.push(`(피클이 작업을 남김: ${d.title})`)
   if (d.kind === 'activity' && d.state === 'tool' && d.label) turn.tool = d.label
-  if ((d.kind === 'responder' && d.state === 'chat_turn_finished') || (d.kind === 'pending' && d.on === false && turn.texts.length)) turn.finish()
+  if ((d.kind === 'responder' && d.state === 'chat_turn_finished') || (d.kind === 'pending' && d.on === false && turn.texts.length)) turn.finish('end')
 }
 // 다른 프로그램이 같은 로그인 줄을 갱신하면 이 다리의 토큰은 버려진다(session_not_found). launchd가 다시 띄우면 파일의 최신 토큰으로 이어진다
 function dead(e) { if (/session_not_found|unauthenticated/.test(String(e?.detail || e?.message))) { log('로그인 세션이 끊김 → 다시 시작해 저장된 세션으로 이어감'); process.exit(1) } }
@@ -128,18 +128,19 @@ async function stream(pc) {
     await sleep(wait)
   }
 }
-let chain = Promise.resolve()
+let chain = Promise.resolve(), asking = 0   // asking: 줄에 있거나 처리 중인 피클 묻기 수
 function askPickle(pc, text, h = {}) {   // 차례를 줄 세워 하나씩. h: 이 차례 손잡이(h.cancel이면 시작하지 않음, h.t로 자기 차례만 끝냄)
   const job = chain.then(() => new Promise(async (resolve) => {
     if (h.cancel) return resolve({ texts: [], notes: [] })
     turn = text == null ? { sentId: null, sentSeq: lastSeq, texts: [], notes: [], lastAt: 0 } : { sentId: crypto.randomUUID(), sentSeq: null, texts: [], notes: [], lastAt: 0 }
     const t = turn; h.t = t
-    t.finish = () => { if (t.done) return; t.done = true; clearInterval(t.idle); clearTimeout(t.timer); if (turn === t) turn = null; resolve(t) }
-    t.timer = setTimeout(() => { if (text == null) return t.finish(); t.notes.push(`(피클 답이 ${REPLY_MS / 1000}초 안에 끝나지 않아 여기까지 올립니다${t.tool ? `, 하던 일: ${t.tool}` : ''})`); t.finish() }, text == null ? 60000 : REPLY_MS)
-    t.idle = setInterval(() => { if (t.texts.length && Date.now() - t.lastAt > 25000) t.finish() }, 2000)   // 끝 신호를 놓쳤을 때
+    t.finish = (how = 'other') => { if (t.done) return; t.done = true; t.ended = how; clearInterval(t.idle); clearTimeout(t.timer); if (turn === t) turn = null; resolve(t) }
+    t.timer = setTimeout(() => { if (text == null) return t.finish(); t.notes.push(`(피클 답이 ${REPLY_MS / 1000}초 안에 끝나지 않아 여기까지 올립니다${t.tool ? `, 하던 일: ${t.tool}` : ''})`); t.finish('timeout') }, text == null ? 60000 : REPLY_MS)
+    t.idle = setInterval(() => { if (t.texts.length && Date.now() - t.lastAt > 25000) t.finish('idle') }, 2000)   // 끝 신호를 놓쳤을 때
     if (text == null) return   // 듣기만
     try { if (h.att?.length || h.ctx) await pc.request('POST', `/api/rooms/${encodeURIComponent(ROOM)}/messages`, { body: { text, client_msg_id: t.sentId, in_call: false, ...(h.att?.length ? { attachments: h.att } : {}), ...(h.ctx ? { context: h.ctx } : {}) } }); else await pc.sendMessage(ROOM, text, { clientMsgId: t.sentId }) } catch (e) { dead(e); t.notes.push(`(피클에 보내지 못함: ${e.message})`); t.finish() }
   }))
+  asking++; job.finally(() => asking--).catch(() => {})
   chain = job.catch(() => {})
   return job
 }
@@ -151,7 +152,7 @@ async function seat(pc, s) {
   log('자리 맡음', s.room, s.name)
   repairRoom(pc, s.room)
   backfillChosen(pc)
-  rooms.set(s.room, { tok, at: Date.now() })
+  rooms.set(s.room, { tok, at: Date.now(), solo: !!s.solo })
   for (let fails = 0; ;) {
     let x
     try { x = await api('GET', `${base}/wait`, { token: tok }); fails = 0 } catch (e) { if (++fails > 5) break; await sleep(3000); continue }
@@ -161,7 +162,7 @@ async function seat(pc, s) {
     rooms.get(s.room).at = Date.now()
     // 피클은 대화 줄기가 하나라 카드·혼잣말이 어느 방 일인지 모른다. 바깥 일은 방 주인이 시킨 방에서 생기므로, 방 주인 글이 든 차례만 그 방을 「일하는 방」으로 잡는다
     // (크루 소개 차례가 1:1 방의 워드프레스 일 카드를 단체방으로 끌고 감)
-    if (Array.isArray(x.msgs) && x.msgs.some((m) => m.from === 'owner')) { rooms.get(s.room).own = Date.now(); focus = s.room }
+    if (Array.isArray(x.msgs) && x.msgs.some((m) => m.from === 'owner')) { rooms.get(s.room).own = Date.now(); focus = s.room; touch(s.room) }
     // 피클은 대화 줄기가 하나뿐이라(방 종류 character 하나) 방마다 기억을 나눌 수 없다. 방이 둘 이상이면 글 앞에 방 이름을 붙여 어느 방 이야기인지 알게 한다(12-01)
     const tag = rooms.size > 1 ? `[${s.topic || '대화방'}] ` : ''
     const { att, clean } = await pushFiles(pc, natural(x))
@@ -173,8 +174,10 @@ async function seat(pc, s) {
     try {
       if (!t.texts.length) await api('POST', `${base}/pass`, { token: tok, body: { req } })
       else await api('POST', `${base}/say`, { token: tok, body: { text: out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out, req, src: srcOf(its) } })
+      if (rooms.get(s.room)) rooms.get(s.room).act = Date.now()
       log('차례 처리', s.room, t.texts.length ? `말함 ${out.length}자` : '넘김', t.notes.join(' '))
     } catch (e) { log('올리기 실패', s.room, e.message) }
+    goHome(s.room, t)
   }
   seats.delete(s.pid); rooms.delete(s.room); if (focus === s.room) focus = null
 }
@@ -182,7 +185,23 @@ async function seat(pc, s) {
 // ---- 피클 카드(선택·승인·인증번호·로그인·원격 브라우저) → 대화방 ----
 const rooms = new Map()   // 대화방 id → {tok, at}: 피클이 들어가 있는 방
 let focus = null, lastSeq = 0, watching = false
-const target = () => (focus && rooms.has(focus) ? focus : [...rooms.entries()].sort((a, b) => (b[1].own || 0) - (a[1].own || 0) || b[1].at - a[1].at)[0]?.[0])
+// 단체 방에서 답을 다 올리면 피클의 「일하는 방」을 피클 혼자 있는 방(예: 제로)으로 되돌린다(12-02 유건 「단체 방에서 마지막 대답까지 끝나면 항상 '제로' 방으로 돌아오도록」).
+// 그래야 그 뒤 피클 앱에서 온 글·카드가 단체 방이 아니라 1:1 방에 올라간다. 혼자 있는 방이 없으면 지금처럼 둔다
+const home = () => [...rooms.entries()].filter(([, r]) => r.solo).sort((a, b) => b[1].at - a[1].at)[0]?.[0]
+function goHome(from, t) {
+  const r = rooms.get(from), h = home()
+  if (!r || r.solo || !h || h === from) return
+  // 「마지막 대답까지 끝나면」(검수 중간): 피클이 끝 신호로 마친 차례만. 시간 초과·침묵으로 끊겼거나 작업을 남겼으면 아직 그 방 일이다
+  if (t?.ended !== 'end' || t.notes.some((n) => n.startsWith('(피클이 작업을 남김'))) return log('제로 방으로 안 돌아감(피클 답이 덜 끝남)', from, t?.ended || '')
+  if (asking > 0) return log('제로 방으로 안 돌아감(다른 차례가 줄에 있음)', from, asking)   // 다른 방 차례가 남았으면 그 방 일이 끝난 뒤에
+  focus = h; log('제로 방으로 돌아옴', from, '→', h)
+}
+// 덜 끝난 일(시간 초과·남긴 작업·카드 대기)은 확실한 끝 신호가 없어 추측하지 않는다(검수 세 번째에 방식 바꿈): 그 단체 방에 피클 글·카드가
+// QUIET_MS 동안 안 올라오면 다음 글·카드를 올릴 때 제로로 돌린다. 따로 확인 호출을 하지 않는다(피클 서버 호출 늘리지 않음)
+const touch = (room) => { const r = rooms.get(room); if (r) r.act = Date.now() }   // 그 방에 피클 글·카드를 올린 때
+const QUIET_MS = Number(process.env.PICKLE_QUIET_MS || 30 * 60e3)
+function quietHome() { const r = focus && rooms.get(focus), h = home(); if (r && !r.solo && h && h !== focus && asking === 0 && Date.now() - (r.act || r.at) > QUIET_MS) { log('제로 방으로 돌아옴(단체 방 조용해짐)', focus, '→', h); focus = h } }
+const target = () => (quietHome(),  (focus && rooms.has(focus) ? focus : [...rooms.entries()].sort((a, b) => (b[1].own || 0) - (a[1].own || 0) || b[1].at - a[1].at)[0]?.[0]))
 const cardOf = (it) => { const q = it.request || {}; return { id: 'pk-' + it.id, rid: it.id, kind: q.kind || 'card', question: q.question, title: q.title, subject: q.subject, options: q.kind === 'approval' ? (q.approval_options || []).map((x) => ({ id: x, label: APPROVAL[x] || x })) : q.kind === 'login' ? (q.methods || []).map((m, i) => ({ id: m, label: (q.method_names || [])[i] || m })) : q.options, recommended: q.recommended,
   approval_options: undefined, facts: q.facts, site: q.site, service: q.service, password: q.password, state: it.state || 'pending' } }
 // 피클 답 속 그림·파일(downloads/… → inline_images·inline_files의 첨부 경로)을 받아 대화방 그림(media:)으로 바꾼다.
@@ -288,6 +307,7 @@ async function backfillChosen(pc) {   // 다리를 켰을 때 한 번: 그동안
 async function markChosen(text) { for (const [room, r] of rooms) { try { const x = await api('POST', `/api/rooms/${room}/choose`, { token: r.tok, body: { prompt: text } }); if (x.ok) log('단추 눌림 표시', room, `#${x.n}`) } catch {} } }
 async function upload(pc, p) { try { const { bytes, contentType } = await pc.getAttachment(p); const r = await api('POST', '/api/media', { body: { b64: Buffer.from(bytes).toString('base64'), ext: /png/.test(contentType) ? 'png' : 'jpg' } }); return r.name } catch (e) { log('캡처 못 받음', e.message); return null } }
 async function postCard(pc, room, card, shot) {
+  touch(room)
   const r = rooms.get(room); if (!r) return
   if (shot && !card.screenshot) card.screenshot = await upload(pc, shot)
   if (card.kind === 'browser' && card.state === 'pending' && card.rid) {   // 공식 앱처럼 원격 브라우저 주소를 받아 화면의 「피클 브라우저 열기」로 띄운다(REA 12-01: GET …/live-view → {url})
@@ -323,7 +343,7 @@ async function flushFree() {
   flushing = true
   let out = lines.join('\n\n').trim()
   try { out = await enrich(pcRef, out, used) } catch (e) { log('그림 바꾸기 실패', e.message) } finally { flushing = false }
-  api('POST', `/api/rooms/${room}/aside`, { token: r.tok, body: { text: out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out, src: srcOf(used) } })
+  touch(room); api('POST', `/api/rooms/${room}/aside`, { token: r.tok, body: { text: out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out, src: srcOf(used) } })
     .then(() => log('피클 혼잣말 올림', room, `${lines.length}건`)).catch((e) => log('혼잣말 올리기 실패', e.message))
 }
 async function watchCards(pc) {
@@ -350,7 +370,7 @@ function listen() {   // 보내지 않고 피클의 다음 답만 모은다(카�
 }
 async function answer(pc, a) {
   const r0 = rooms.get(a.room)
-  if (r0) { r0.own = Date.now(); focus = a.room }   // 카드에 답한 방이 일하는 방
+  if (r0) { r0.own = Date.now(); focus = a.room; touch(a.room) }   // 카드에 답한 방이 일하는 방. 답한 때부터 조용한 시간을 다시 잰다(검수 중간)   // 카드에 답한 방이 일하는 방
   if (a.rid && a.action !== 'reopen' && a.action !== 'text') {   // 글 단추(「아이디가 기억나지 않아요」 등)는 공식 앱도 글로 보낸다(send_text)
     // 실측(12-01): action은 answered·dismissed·saved·done·connected. 하나 고르기는 option_id만(option_ids는 여러 개 고르기 전용). 틀리면 200에 {status:'error'}
     const body = a.action === 'done' ? { action: 'done', in_call: false } : { action: 'answered', in_call: false, ...(a.option != null ? { option_id: a.option } : {}), ...(a.value != null ? { value: a.value } : {}) }
@@ -362,7 +382,7 @@ async function answer(pc, a) {
       if (r0) await api('POST', `/api/rooms/${a.room}/card`, { token: r0.tok, body: { id: a.card, kind: a.kind, state: 'answered' } }).catch(() => {})
       const t = await wait
       const out = [await enrich(pc, t.texts.join('\n\n'), await itemsFor(pc, t.seqs || [])), ...t.notes.filter((n) => !n.startsWith('(피클 답이'))].filter(Boolean).join('\n\n').trim()
-      if (out && r0) await api('POST', `/api/rooms/${a.room}/aside`, { token: r0.tok, body: { text: out.slice(0, MAX_OUT) } }).catch((e) => log('답 올리기 실패', e.message))
+      if (out && r0) touch(a.room), await api('POST', `/api/rooms/${a.room}/aside`, { token: r0.tok, body: { text: out.slice(0, MAX_OUT) } }).catch((e) => log('답 올리기 실패', e.message))
       return watchCards(pc)
     } catch (e) { wait.stop(); if (!e.quiet) log('공식 카드 답 실패, 글로 답함', e.message) }
   }
@@ -374,7 +394,7 @@ async function answer(pc, a) {
   if (r) {
     if (a.action !== 'text') await api('POST', `/api/rooms/${a.room}/card`, { token: r.tok, body: { id: a.card, kind: a.kind, state: 'answered' } }).catch(() => {})
     const out = [await enrich(pc, t.texts.join('\n\n'), await itemsFor(pc, t.seqs || [])), ...t.notes].filter(Boolean).join('\n\n').trim()
-    if (out) await api('POST', `/api/rooms/${a.room}/aside`, { token: r.tok, body: { text: out.slice(0, MAX_OUT) } }).catch((e) => log('답 올리기 실패', e.message))
+    if (out) touch(a.room), await api('POST', `/api/rooms/${a.room}/aside`, { token: r.tok, body: { text: out.slice(0, MAX_OUT) } }).catch((e) => log('답 올리기 실패', e.message))
   }
   watchCards(pc)
 }
@@ -400,7 +420,8 @@ async function run() {
   setInterval(() => watchCards(pc), 60000)   // 안전망 폴링(12-02: 15→60초로 늦춤). 실시간은 이벤트 줄기가 'room' 이벤트로 바로 watchCards를 돌린다. PC 상시 연결 시 피클 서버 호출을 4분의 1로 줄임
   setInterval(flushFree, 4000)
   for (;;) {
-    try { const { seats: list, answers } = await api('GET', '/api/pickle'); for (const a of answers || []) answer(pc, a).catch((e) => log('카드 답 처리 실패', e.message)); for (const s of list) if (!seats.has(s.pid)) { seats.set(s.pid, true); api('POST', '/api/desk', { body: { got: [{ room: s.room, pid: s.pid }] } }).catch(() => {}); seat(pc, s) } }
+    try { const { seats: list, answers } = await api('GET', '/api/pickle'); for (const a of answers || []) answer(pc, a).catch((e) => log('카드 답 처리 실패', e.message)); for (const s of list) { const r = rooms.get(s.room); if (r) r.solo = !!s.solo }   // 방 인원이 바뀌면 혼자 있는 방 표시도 따라감
+    for (const s of list) if (!seats.has(s.pid)) { seats.set(s.pid, true); api('POST', '/api/desk', { body: { got: [{ room: s.room, pid: s.pid }] } }).catch(() => {}); seat(pc, s) } }
     catch (e) { log('대화방 서버 연결 실패', e.message) }
     await sleep(3000)
   }

@@ -341,7 +341,7 @@ http.createServer(async (q, s) => {
     if (seg[1] === PICKLE && isOwner) { // 피클 다리: 맡을 참가자 목록(초대 코드 포함). 부를 때마다 다리가 살아 있다고 본다
       pickleSeen = Date.now()
       const out = answers.splice(0)
-      return send({ answers: out, seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === PICKLE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, code: `${PORT}.${r.id}.${p.token}` }))) })
+      return send({ answers: out, seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === PICKLE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, solo: !r.archived && r.people.filter((x) => x.state !== 'left').length === 1, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === 'desk' && isOwner) {
       if (q.method === 'POST') { ack(body.got); return send({ ok: true }) }
