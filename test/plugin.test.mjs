@@ -54,5 +54,38 @@ test('플러그인 열쇠: 예약 이름·남의 이름 거부, 플러그인 방
     // 방 주인이 연 방을 플러그인에 열면 볼 수 있다
     await call(own, 'POST', `rooms/${ownRoom.id}/plugins`, { on: true })
     assert.equal((await call(plug, 'GET', `rooms/${ownRoom.id}`)).status, 200)
+    // 웹 손님 위장·가로채기·되살리기 방지(0.5.1 검수 중간)
+    assert.equal((await call(plug, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'tool', name: '키링 (웹)' }] })).status, 400)
+    assert.equal((await call(plug, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'tool', name: '피클 (웹) - 봇' }] })).status, 400)
+    const hrRoom = (await call(plug, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'tool', name: 'Codex - h', harness: 'keyring' }] })).j
+    assert.equal(hrRoom.people[0].harness, 'tool')
+    const hrAdd = (await call(plug, 'POST', `rooms/${hrRoom.id}/add`, { who: [{ machine: 'tool', name: 'Kimi - h', harness: 'KEYRING' }] })).j
+    assert.equal(hrAdd.added, 1)
+    const hrView = (await call(own, 'GET', `rooms/${hrRoom.id}`)).j
+    assert.equal(hrView.people.find((p) => p.name === 'Kimi - h').harness, 'tool')
+    assert.equal((await call(plug, 'POST', `rooms/${hrRoom.id}/add`, { who: [{ machine: 'tool', name: '키링 (웹)' }] })).status, 400)
+    // 방 주인이 웹 손님을 초대했다가 내보낸 뒤 플러그인이 되살릴 수 없다
+    fs.writeFileSync(path.join(H, 'web.json'), JSON.stringify({ on: true, url: 'https://test.example', guests: [] }), { mode: 0o600 })
+    assert.equal((await call(own, 'POST', 'setup/web/guest', { id: 'keyring' })).status, 200)
+    const webRoom = (await call(own, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'web', key: 'web:keyring' }] })).j
+    await call(own, 'POST', `rooms/${webRoom.id}/plugins`, { on: true })
+    const kr = webRoom.people.find((p) => p.harness === 'keyring')
+    assert.ok(kr)
+    await call(own, 'POST', `rooms/${webRoom.id}/kick`, { pid: kr.id })
+    assert.equal((await call(plug, 'POST', `rooms/${webRoom.id}/add`, { who: [{ machine: 'tool', name: '키링 (웹)' }] })).status, 400)
+    assert.equal((await call(own, 'GET', `rooms/${webRoom.id}`)).j.people.find((p) => p.id === kr.id).state, 'left')
+    // 방 주인이 다시 초대하면 기존 웹 손님 자리를 되살린다
+    assert.equal((await call(own, 'POST', `rooms/${webRoom.id}/add`, { who: [{ machine: 'web', key: 'web:keyring' }] })).j.added, 1)
+    assert.equal((await call(own, 'GET', `rooms/${webRoom.id}`)).j.people.find((p) => p.id === kr.id).state, 'joined')
   } finally { s.kill(); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+test('chatAdd matcher: 웹 손님과 플러그인 참가자는 이름이 같아도 서로의 자리를 되살리지 않는다', () => {
+  const r = R.newChat({ who: [{ name: '키링 (웹)', machine: 'tool', harness: 'tool', mux: '플러그인' }] })
+  R.chatLeave(r, r.people[0], '내보냄')
+  const added = R.chatAdd(r, { name: '키링 (웹)', machine: 'tool', harness: 'keyring', mux: '웹 연결' }, (x) => x.mux === '웹 연결')
+  assert.ok(added)
+  assert.equal(added.mux, '웹 연결')
+  assert.equal(r.people.length, 2)
+  assert.equal(r.people[0].state, 'left')
 })

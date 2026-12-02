@@ -12,7 +12,7 @@ import { settings } from './settings.mjs'
 import { localPeers } from './peers.mjs'
 import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
-import { startWebGuest, webStore, WEB_MUX } from './webguest.mjs'
+import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -27,12 +27,16 @@ const plugOK = (r) => R.isChat(r) && (r.plugins === true || (r.via === 'plugin' 
 const plugView = (r) => { const v = view(r); v.messages = v.messages.map((m) => (m.kind === 'card' ? { ...m, card: { ...m.card, live: undefined, password: undefined } } : m)); return v }
 const sh = (n) => String(n || '').split(' - ')[0].trim()
 const RESERVED = /^(주최자|방\s*주인|안내|owner|host|system|시스템|나$)/i, ownerLike = (n) => RESERVED.test(n) || (!!settings().owner && String(n).trim().startsWith(settings().owner.replace(/님$/, '')))
-function toolName(raw, others) {   // 플러그인 참가자 이름: 주인·안내 같은 이름, 방 안 다른 참가자(크루·피클·뮤즈)와 같은 이름은 받지 않는다(높음 1)
+const nrm = (n) => String(n || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD\s]+/g, ' ').trim().toLowerCase()   // 보이지 않는 글자·전각 차이를 지워 이름을 맞춘다(검수 낮음: U+200B 등으로 손님 이름 위장)
+const webNames = () => new Set(Object.values(PRESETS).map((x) => nrm(x.name)))   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
+function toolName(raw, others, { plugin = false } = {}) {   // 플러그인 참가자 이름: 주인·안내 같은 이름, 방 안 다른 참가자(크루·피클·뮤즈·웹 손님)와 같은 이름은 받지 않는다
   const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 60); if (!name) throw bad('플러그인 참가자 이름이 없습니다')
   if (ownerLike(name) || ownerLike(sh(name))) throw bad('쓸 수 없는 이름입니다')
+  if (plugin && (webNames().has(nrm(name)) || webNames().has(nrm(sh(name))) || [...others].some((o) => o.mux === WEB_MUX && (nrm(o.name) === nrm(name) || nrm(sh(o.name)) === nrm(sh(name)))))) throw bad('웹 연결 손님과 같은 이름은 쓸 수 없습니다')
   if (others.some((o) => o.machine !== 'tool' && (o.name === name || sh(o.name) === sh(name)))) throw bad(`이미 있는 참가자와 같은 이름입니다: ${name}`)
   return name
 }
+const PLUG_HARNESS = (h) => { const x = String(h || 'tool').trim().slice(0, 20); return PRESETS[x.toLowerCase()] ? 'tool' : x }   // 플러그인은 웹 손님 아이콘(pickle·keyring)을 쓸 수 없다(검수 중간)
 const VERSION = appVersion(DIR) || '0'
 const CFG = settings()   // 사용자별 설정 ~/.agenttalk/config.json(없으면 예시값, 12-01 배포판)
 const machines = [{ id: 'local', label: (spawnSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).stdout || os.hostname()).trim() }, ...CFG.machines]
@@ -184,7 +188,9 @@ const DOTS = 'dots'; let dotsSeen = 0
 const dotsCfg = () => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'dots.json'), 'utf8')) } catch { return null } }
 const dotsMachine = () => { const c = dotsCfg(); return { id: DOTS, label: 'Dots', error: null, sessions: c?.channel ? [{ name: 'Dots - ' + (c.name || 'Dot'), status: Date.now() - dotsSeen < 35000 ? 'idle' : 'resting', program: true }] : [] } }
 const WEB = 'web', WEBS = webStore(HOME)   // 웹 연결(12-02): 공개 https 화면에 로그인해 쓰는 에이전트(피클의 「내가 쓰는 서비스 연결」). 초대하면 아무 때나 말하는 참가자(tool, mux 웹 연결)로 들어간다
-const webMachine = () => { const c = WEBS.read(); return { id: WEB, label: '웹 연결', error: null, sessions: c.on && c.hash ? [{ name: c.name, key: 'web:guest', harness: 'pickle', mux: WEB_MUX, status: 'idle', program: true }] : [] } }
+const webMachine = () => { const c = WEBS.read(); return { id: WEB, label: '웹 연결', error: null, sessions: c.on ? WEBS.guests().map((g) => ({ name: g.name, key: 'web:' + g.id, harness: g.id, mux: WEB_MUX, status: 'idle', program: true })) : [] } }
+// 초대에서 고른 웹 손님(key web:<id>, 옛 web:guest는 피클). 웹 연결이 켜져 있고 비밀번호가 있는 손님만
+const webGuest = (key) => { const id = String(key || '').replace(/^web:/, '').replace(/^guest$/, 'pickle'); const g = WEBS.read().on && WEBS.guests().find((x) => x.id === id); if (!g) throw bad('웹 연결이 꺼져 있거나 없는 손님입니다'); return g }
 const TOOL = 'toolrun'; let toolSeen = 0, toolList = []   // 도구 다리(12-02): Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 그 도구를 돌린다
 const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: Date.now() - toolSeen < 60000 ? toolList.map((x) => ({ name: x.name, tool: x.tool, harness: x.harness, status: 'idle', program: true })) : [] })
 const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL])
@@ -264,14 +270,16 @@ http.createServer(async (q, s) => {
           if (q.method === 'GET') return send(await U.check())
           if (q.method === 'POST') { const r = await U.apply(); send({ ok: true, ...r }); U.watch({ target: r.prev.replace(/\.prev$/, ''), prev: r.prev, ver: r.to.version, port: PORT, restart: S.serverRestartCmd() }); setTimeout(() => S.restartAll(), 500); return }
         }
-        if (seg[2] === 'web') { // 웹 연결(12-02): 켜기·끄기(공개 주소는 Tailscale Funnel로 손님 화면 포트만), 새 비밀번호(한 번만 보여 줌)
-          const T = await import('./tailscale.mjs'), c = WEBS.read()
-          if (q.method === 'GET' && !seg[3]) return send({ on: !!c.on, name: c.name, user: c.user, hasPass: !!c.hash, url: c.url || null, funnel: await T.funnelState() })
+        if (seg[2] === 'web') { // 웹 연결(12-02): 켜기·끄기(공개 주소는 Tailscale Funnel로 손님 화면 포트만), 손님(피클·키링) 더하기·빼기·새 비밀번호(한 번만 보여 줌)
+          const T = await import('./tailscale.mjs'), c = WEBS.read(), gid = String(body.id || '')
+          if (q.method === 'GET' && !seg[3]) return send({ on: !!c.on, url: c.url || null, funnel: await T.funnelState(), guests: c.guests.map((g) => ({ id: g.id, name: g.name, user: g.user, hasPass: WEBS.ready(g) })), presets: Object.entries(PRESETS).map(([id, x]) => ({ id, name: x.name })) })
           if (q.method === 'POST' && seg[3] === 'on') {
-            if (body.on) { const url = await T.funnelOn(PORT + 20); const n = WEBS.read(); n.on = true; n.url = url; if (body.name) n.name = String(body.name).trim().slice(0, 30) || n.name; WEBS.write(n); peerCache.at = 0; const pass = WEBS.newPass(); return send({ ok: true, url, user: n.user, pass }) }   // 켤 때마다 새 비밀번호(한 번만 보임)
-            await T.funnelOff(); const n = WEBS.read(); n.on = false; n.url = null; n.sessions = []; WEBS.write(n); peerCache.at = 0; return send({ ok: true })
+            if (body.on) { const url = await T.funnelOn(PORT + 20); const n = WEBS.read(); n.on = true; n.url = url; WEBS.write(n); peerCache.at = 0; return send({ ok: true, url }) }
+            await T.funnelOff(); const n = WEBS.read(); n.on = false; n.url = null; WEBS.write(n); WEBS.endAll(); peerCache.at = 0; return send({ ok: true })
           }
-          if (q.method === 'POST' && seg[3] === 'pass') return send({ ok: true, user: c.user, pass: WEBS.newPass() })
+          if (q.method === 'POST' && seg[3] === 'guest') { WEBS.add(gid); peerCache.at = 0; return send({ ok: true, id: gid, ...WEBS.newPass(gid) }) }
+          if (q.method === 'POST' && seg[3] === 'pass') return send({ ok: true, id: gid, ...WEBS.newPass(gid) })
+          if (q.method === 'POST' && seg[3] === 'remove') { WEBS.remove(gid); peerCache.at = 0; return send({ ok: true }) }
         }
         if (seg[2] === 'tailscale') { // Tailscale(12-02): 상태·휴대폰에서 열기(serve)·QR·같은 tailnet PC 붙이기
           const T = await import('./tailscale.mjs')
@@ -378,16 +386,16 @@ http.createServer(async (q, s) => {
         for (const w of want) {
         if (w.machine === WEB) { // 웹 연결 참가자: 방 주인 화면에서만. 차례를 막지 않는 참가자로 넣는다
           if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403)
-          const c = WEBS.read(); if (!c.on || !c.hash) throw bad('웹 연결이 꺼져 있습니다')
-          const name = toolName(c.name, picked); if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: 'pickle', mux: WEB_MUX }); continue }
+          const g = webGuest(w.key)
+          const name = toolName(g.name, picked); if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: g.id, mux: WEB_MUX }); continue }
         if (w.machine === 'tool') { // 플러그인 참가자(Claude Code·Codex·agy 등의 에이지트 MCP). 이름은 부르는 쪽이 정함
-          const name = toolName(w.name, picked)
-          if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: String(w.harness || 'tool').slice(0, 20), mux: '플러그인' }); continue }
+          const name = toolName(w.name, picked, { plugin: true })
+          if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: PLUG_HARNESS(w.harness), mux: '플러그인' }); continue }
           const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
           if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
           if (!picked.some((y) => y.machine === x.machine && y.key === x.key)) picked.push({ key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux })
         }
-        for (const x of picked) if (x.machine === 'tool') toolName(x.name, picked)   // 뒤에 온 크루 이름과도 겹치지 않게
+        for (const x of picked) if (x.machine === 'tool') toolName(x.name, picked, { plugin: x.mux !== WEB_MUX })   // 뒤에 온 크루·웹 손님 이름과도 겹치지 않게
         if (isPlugin && picked.some((x) => x.machine === ASIDE)) throw bad('어사이드는 브라우저를 직접 움직여서 방 주인 화면에서만 초대할 수 있습니다', 403)   // 검수 높음 2
         if (isPlugin && !picked.some((x) => x.machine === 'tool')) throw bad('플러그인으로 여는 방에는 나(플러그인 참가자)가 있어야 합니다', 403)
         const r = R.newChat({ who: picked }); r.people.forEach((p, i) => { p.appId = picked[i].appId }); if (isPlugin) r.via = 'plugin'; const tt = String(body.title || '').trim().slice(0, 200); if (tt) r.title = tt; rooms.set(r.id, r); save(r)   // 방 이름은 만들 때 함께(플러그인은 rename 못 함, 재검수 중간 1)
@@ -440,8 +448,8 @@ http.createServer(async (q, s) => {
       if (r.people.filter((p) => p.state !== 'left').length + want.length > 12) throw bad('한 방에는 12명까지입니다')
       const all = (await peerList()).flatMap((m) => m.sessions), added = []
       for (const w of want) {
-        if (w.machine === WEB) { if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403); const c = WEBS.read(); if (!c.on || !c.hash) throw bad('웹 연결이 꺼져 있습니다'); const back = r.people.find((x) => x.machine === 'tool' && x.mux === WEB_MUX); const p = R.chatAdd(r, { key: 'tool:' + (back?.name || c.name), name: back?.name || toolName(c.name, r.people), machine: 'tool', harness: 'pickle', mux: WEB_MUX }); if (p) added.push(p); continue }
-        if (w.machine === 'tool') { const name = toolName(w.name, r.people); const p = R.chatAdd(r, { key: 'tool:' + name, name, machine: 'tool', harness: String(w.harness || 'tool').slice(0, 20), mux: '플러그인' }); if (p) added.push(p); continue }
+        if (w.machine === WEB) { if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403); const g = webGuest(w.key); const back = r.people.find((x) => guestOf(x) === g.id); const clash = r.people.find((x) => x.state !== 'left' && guestOf(x) !== g.id && (x.name === (back?.name || g.name) || sh(x.name) === sh(g.name))); if (clash) throw bad(`방에 같은 이름의 다른 참가자가 있어 손님을 넣지 못합니다: ${g.name}`); const p = R.chatAdd(r, { key: 'tool:' + (back?.name || g.name), name: back?.name || g.name, machine: 'tool', harness: g.id, mux: WEB_MUX }, (x) => guestOf(x) === g.id); if (p) added.push(p); continue }
+        if (w.machine === 'tool') { const name = toolName(w.name, r.people, { plugin: true }); const p = R.chatAdd(r, { key: 'tool:' + name, name, machine: 'tool', harness: PLUG_HARNESS(w.harness), mux: '플러그인' }, (x) => x.mux !== WEB_MUX); if (p) added.push(p); continue }
         const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
         if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
         const p = R.chatAdd(r, { key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux })

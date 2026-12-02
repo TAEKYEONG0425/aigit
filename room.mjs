@@ -154,8 +154,8 @@ const live = (p) => p && ['joined', 'invited'].includes(p.state)
 const turnable = (r) => (id) => { const p = person(r, id); return p && p.machine !== 'tool' }
 // 이미 연 대화에 참가자 더하기. 나갔던 사람이면 그 자리를 되살린다.
 // 새로 온 사람은 첫 차례에 최근 글 20개까지만 받는다(방 처음부터 쏟지 않음)
-export function chatAdd(r, w) {
-  let p = r.people.find((x) => (w.orca && x.orca === w.orca) || (x.machine === w.machine && x.name === w.name))
+export function chatAdd(r, w, ok) {   // ok: 되살릴 수 있는 기존 참가자 거르개(검수 중간: 웹 손님/플러그인이 서로의 자리를 되살리지 못하게)
+  let p = r.people.find((x) => (!ok || ok(x)) && ((w.orca && x.orca === w.orca) || (x.machine === w.machine && x.name === w.name)))
   if (p && live(p)) return null
   const back = !!p
   if (!p) { p = { id: rid(3), token: rid(16), name: w.name, sessionId: w.sessionId, machine: w.machine, bridge: w.bridge || null, orca: w.orca || null, harness: w.harness || null, mux: w.mux || null, seen: Math.max(0, r.messages.length - 20), given: 0, strikes: 0 }; r.people.push(p) }
