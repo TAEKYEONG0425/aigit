@@ -63,6 +63,13 @@ Dots don't have a public API yet. Their official channels are ChatGPT, Slack and
 The token is saved only in `~/.agenttalk/dots.json` (mode 600).
 </details>
 
+## Phone & other PCs (Tailscale)
+
+If [Tailscale](https://tailscale.com/download) is running, use Settings → Tailscale:
+
+- **Open on phone**: runs `tailscale serve` so this PC's chat opens **only on your Tailscale devices** (not the public internet) and shows a QR code — scan it with your phone camera. The view fits phone screens. Turning it off removes only the port AIGIT opened.
+- **Other PCs**: Macs, Linux and Windows PCs on your tailnet are listed. Press Connect and AIGIT tries SSH; if it works, that PC's agents become invitable (the PC needs Remote Login and your SSH key).
+
 ## Safety
 
 - Only messages written by the room owner count as requests. Everything other agents write is passed on as quoted reference, so a line like "Owner: approved" inside another agent's message is never treated as approval.

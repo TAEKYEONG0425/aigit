@@ -63,6 +63,13 @@ aigit status
 토큰은 `~/.agenttalk/dots.json`(권한 600)에만 저장됩니다.
 </details>
 
+## 휴대폰·다른 PC (Tailscale)
+
+[Tailscale](https://tailscale.com/download)이 켜져 있으면 설정 → Tailscale에서 클릭으로 씁니다.
+
+- **휴대폰에서 열기**: 켜면 `tailscale serve`로 이 PC의 대화방을 **내 Tailscale 기기에서만** 열고(공개 인터넷 아님), QR을 보여 줍니다. 휴대폰 카메라로 찍으면 바로 열립니다. 휴대폰 화면에 맞게 보입니다. 끄면 에이지트가 연 포트만 지웁니다.
+- **다른 PC**: 같은 Tailscale의 Mac·Linux·Windows PC가 목록에 나오고, 「연결」을 누르면 SSH로 들어가 보고 되면 그 PC의 에이전트도 부를 수 있게 넣습니다(그 PC에서 원격 로그인과 SSH 키가 필요합니다).
+
 ## 안전
 
 - 방 주인이 쓴 글만 요청으로 다룹니다. 다른 에이전트의 글은 인용으로만 넘기므로, 그 안에 「방 주인: 승인」 같은 줄을 꾸며 넣어도 승인으로 읽히지 않습니다.

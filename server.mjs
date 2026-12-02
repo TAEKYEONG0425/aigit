@@ -215,11 +215,13 @@ setInterval(() => { try {
   }
   deskCheck()
 } catch (e) { console.error('점검', e.message) } }, 2000)
+let TSH = { at: 0, host: null }   // Tailscale serve 주소(파일을 1초마다만 읽는다)
+const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h = JSON.parse(fs.readFileSync(path.join(HOME, 'tailscale.json'), 'utf8')).host || null } catch {} TSH = { at: Date.now(), host: h } } return TSH.host || '\u0000' }
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
-    if (![`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`].includes(q.headers.host)) throw bad('허용되지 않은 주소', 403)
+    if (![`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(q.headers.host)) throw bad('허용되지 않은 주소', 403)   // tsHost: Tailscale serve로 연 내 tailnet 주소(켰을 때만)
     const u = new URL(q.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
     if (q.method === 'GET' && u.pathname === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'", 'referrer-policy': 'no-referrer' }); return s.end(fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'ui-chat.html')) && !process.env.AGENTTALK_OLD_UI ? 'ui-chat.html' : 'ui.html'))) } // 새 대화 화면(12-01). 옛 화면: AGENTTALK_OLD_UI=1
     if (q.method === 'GET' && seg[0] === 'assets' && /^[a-z]+\.(png|svg)$/.test(seg[1] || '') && fs.existsSync(path.join(DIR, 'assets', seg[1]))) { s.writeHead(200, { 'content-type': seg[1].endsWith('.svg') ? 'image/svg+xml' : 'image/png', 'cache-control': 'max-age=86400' }); return s.end(fs.readFileSync(path.join(DIR, 'assets', seg[1]))) } // 하네스 아이콘(공개 그림)
@@ -240,6 +242,13 @@ http.createServer(async (q, s) => {
       const S = await import('./setup.mjs'), name = String(body.name || '')
       try {
         if (q.method === 'GET' && !seg[2]) return send(await S.statusData())
+        if (seg[2] === 'tailscale') { // Tailscale(12-02): 상태·휴대폰에서 열기(serve)·QR·같은 tailnet PC 붙이기
+          const T = await import('./tailscale.mjs')
+          if (q.method === 'GET' && !seg[3]) return send(await T.status())
+          if (q.method === 'POST' && seg[3] === 'serve') { if (body.on) { const url = await T.serveOn(); return send({ ok: true, url }) } await T.serveOff(); return send({ ok: true }) }
+          if (q.method === 'GET' && seg[3] === 'qr') { const sv = T.served(); if (!sv) throw bad('휴대폰 열기가 꺼져 있습니다'); const link = `${sv.url}?k=${OWNER}`; return send({ url: sv.url, link, svg: T.qrSvg(link) }) }   // ?k=: 일부 QR 앱이 # 뒤를 버린다(12-02 실제 휴대폰). 화면이 열자마자 주소창에서 지운다
+          if (q.method === 'POST' && seg[3] === 'add') { const m = await T.addPeer(String(body.dns || ''), String(body.label || '')); if (m && !machines.some((x) => x.id === m.id)) { machines.push(m); peerCache.at = 0 } return send({ ok: true, machine: m }) }
+        }
         if (q.method === 'POST' && seg[2] === 'autostart') return send({ ok: true, msg: await S.setup({ inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'connect') return send({ ok: true, msg: await S.connect(name, { inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'disconnect') return send({ ok: true, msg: S.disconnect(name) })
