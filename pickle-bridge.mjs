@@ -65,7 +65,9 @@ function saveToken(t) { fs.mkdirSync(HOME, { recursive: true, mode: 0o700 }); fs
 async function login() {
   const phone = e164(await ask('피클에 가입한 휴대폰 번호(예: 010-1234-5678). 이 창에만 입력하고, 값은 다리 로그인에만 씁니다.', true))
   const c = new PickleClient()
-  const { pending_id } = await c.requestPhoneCode(phone, { region: 'KR' })
+  let pending_id
+  try { ({ pending_id } = await c.requestPhoneCode(phone, { region: 'KR' })) }
+  catch (e) { if (e?.status === 403 && typeof e.body === 'string' && /cloudfront|request blocked/i.test(e.body)) throw new Error('피클 서버가 지금 PC에서의 새 로그인을 받지 않습니다(피클 쪽 차단). 이미 로그인해 둔 연결은 그대로 쓸 수 있습니다.'); throw e }
   const code = (await ask('문자로 온 6자리 코드를 입력하세요.', true)).replace(/\D/g, '')
   const issued = await c.verifyPhoneCode(pending_id, code)
   saveToken(issued.login_session_token)

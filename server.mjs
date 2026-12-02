@@ -217,6 +217,9 @@ setInterval(() => { try {
 } catch (e) { console.error('점검', e.message) } }, 2000)
 let TSH = { at: 0, host: null }   // Tailscale serve 주소(파일을 1초마다만 읽는다)
 const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h = JSON.parse(fs.readFileSync(path.join(HOME, 'tailscale.json'), 'utf8')).host || null } catch {} TSH = { at: Date.now(), host: h } } return TSH.host || '\u0000' }
+// 피클 서버 앞단(CloudFront 방화벽)이 PC에서의 새 로그인을 막을 때(12-02 확인: 문자 받기 요청에 설명 없는 403 HTML). 날것 오류 대신 알아듣게 안내한다
+const pickleBlocked = (e) => e?.status === 403 && typeof e.body === 'string' && /cloudfront|request blocked/i.test(e.body)
+const PICKLE_BLOCKED = '피클 서버가 지금 PC에서의 새 로그인을 받지 않습니다(피클 쪽 차단). 이미 로그인해 둔 연결은 그대로 쓸 수 있고, 새 로그인은 피클이 막은 동안 할 수 없습니다.'
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
@@ -286,7 +289,7 @@ http.createServer(async (q, s) => {
           const f = path.join(HOME, 'pickle-session.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ login_session_token: t.login_session_token }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
           return send({ ok: true, msg: await S.connect('pickle', { inServer: true }) })
         }
-      } catch (e) { if (e.c) throw e; throw bad(String(e.message || e).slice(0, 400)) }
+      } catch (e) { if (e.c) throw e; if (pickleBlocked(e)) throw bad(PICKLE_BLOCKED, 503); throw bad(String(e.message || e).slice(0, 400)) }
       throw bad('없는 설정 주소', 404)
     }
     if (seg[1] === DOTS && isOwner) { // 닷츠 다리: 맡을 자리
