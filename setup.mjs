@@ -23,6 +23,7 @@ export const SERVICES = {
   aside: { file: 'aside-bridge.mjs', args: ['run'], label: 'Aside' },
   pickle: { file: 'pickle-bridge.mjs', args: ['run'], label: '피클' },
   dots: { file: 'dots-bridge.mjs', args: ['run'], label: 'Dots' },
+  toolbridge: { file: 'tool-bridge.mjs', args: ['run'], label: '도구 다리' },   // Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 돌린다(12-02)
 }
 const prefix = () => settings().servicePrefix || 'com.aigit.'   // 서비스 이름 앞부분(만든 사람 PC는 옛 이름 com.lean.agenttalk- 를 설정으로 씀)
 const label = (k) => prefix() + (k === 'server' ? 'server' : k + '-bridge')
@@ -112,8 +113,10 @@ export async function hello() { try { const r = await fetch(`http://127.0.0.1:${
 const serverUp = async () => !!(await hello())
 async function waitServer() { for (let i = 0; i < 60; i++) { if (await serverUp()) return true; await new Promise((k) => setTimeout(k, 250)) } return false }
 // 새 판으로 바뀐 뒤 자동 실행 중인 다리를 다시 띄운다(검수 중간 1: 다리는 옛 코드로 계속 돎)
+function kick(k) { if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' }); else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) } else spawnSync('systemctl', ['--user', 'restart', label(k)], { stdio: 'ignore' }) }
+function ensureBridge(k) { if (!installed(k)) install(k); else kick(k) }
 export function restartBridges() {
-  for (const k of ['muse', 'aside', 'pickle', 'dots']) {
+  for (const k of ['muse', 'aside', 'pickle', 'dots', 'toolbridge']) {
     if (!installed(k)) continue
     if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
     else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
@@ -186,7 +189,9 @@ export async function setup({ inServer = false } = {}) {
   return out.join('\n')
 }
 export async function connect(k, { inServer = false, interactive = false } = {}) {
-  if (TOOLS[k]) return connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
+  if (TOOLS[k]) { const msg = connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
+    if (['claude', 'codex', 'gemini'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
+    return msg }
   if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, ${Object.keys(TOOLS).join(', ')}`)
   const pre = installed('server') ? '' : await setup({ inServer })
   if (k === 'muse' || k === 'aside') { const a = asideState(); if (!a.ok) throw new Error(a.why) }
@@ -203,7 +208,7 @@ export async function connect(k, { inServer = false, interactive = false } = {})
   return [pre, `${SERVICES[k].label}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
 }
 export function disconnect(k) {
-  if (TOOLS[k]) return connectTool(k, false)
+  if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini'].includes(k) && !['claude', 'codex', 'gemini'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
   if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, ' + Object.keys(TOOLS).join(', '))
   remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
 }
