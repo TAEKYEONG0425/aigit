@@ -176,7 +176,7 @@ const MUSE = 'muse'; let museSeen = 0
 const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: !museSeen && !profiles().muse ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
 // 어사이드: Aside 브라우저의 대화(세션)마다 참가자 하나. 어사이드 다리(aside-bridge.mjs)가 세션 목록을 올리고 aside mcp의 exec로 이어서 말한다
 const ASIDE = 'aside'; let asideSeen = 0, asideList = []
-let pickleLogin = null, dotsPending = null   // 설정 패널의 피클 로그인 진행(문자 받기 → 코드 확인). 값은 메모리에만
+let pickleLogin = null, pickleKakao = null, dotsPending = null   // 설정 패널의 피클 로그인 진행(문자·카카오). 값은 메모리에만
 const asideMachine = () => ({ id: ASIDE, label: '어사이드', error: null, sessions: Date.now() - asideSeen < 60000 ? [{ id: 'new', title: '새 대화' }, ...asideList].map((x) => ({ name: 'Aside - ' + x.title, sessionId: x.id, status: x.status === 'running' ? 'working' : 'idle', program: true })) : [] })
 // ChatGPT 닷츠(12-02): 닷츠는 바깥 프로그램용 API가 없어서, 사용자의 슬랙 DM으로 닷과 주고받는다(닷츠 다리 dots-bridge.mjs). 연결 정보 ~/.agenttalk/dots.json(0600)
 const DOTS = 'dots'; let dotsSeen = 0
@@ -286,6 +286,20 @@ http.createServer(async (q, s) => {
           if (!pickleLogin || Date.now() - pickleLogin.at > 10 * 60e3) throw bad('문자를 다시 받아 주세요')
           const { PickleClient } = await import('./vendor/openpickle/src/index.ts')
           const t = await new PickleClient().verifyPhoneCode(pickleLogin.id, String(body.code || '').replace(/\D/g, '')); pickleLogin = null
+          const f = path.join(HOME, 'pickle-session.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ login_session_token: t.login_session_token }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
+          return send({ ok: true, msg: await S.connect('pickle', { inServer: true }) })
+        }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'kakao-start') { // 카카오 로그인 1: 인가 주소를 돌려준다(문자 로그인이 피클 쪽에서 막혔을 때 쓰는 정식 경로)
+          const { PickleClient } = await import('./vendor/openpickle/src/index.ts')
+          const a = await new PickleClient().requestKakaoAuthorizeUrl(); pickleKakao = { verifier: a.verifier, at: Date.now() }
+          return send({ ok: true, url: a.url })
+        }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'kakao') { // 카카오 로그인 2: 붙여넣은 코드(또는 주소)로 토큰 교환 → 피클 세션 → 연결
+          if (!pickleKakao || Date.now() - pickleKakao.at > 10 * 60e3) throw bad('카카오 로그인을 다시 시작해 주세요')
+          const op = await import('./vendor/openpickle/src/index.ts'), c = new op.PickleClient()
+          const code = op.parseKakaoCode(String(body.code || '').trim())
+          const idToken = await c.exchangeKakaoCode(code, pickleKakao.verifier); pickleKakao = null
+          const t = await c.loginWithKakaoIdToken(idToken)
           const f = path.join(HOME, 'pickle-session.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ login_session_token: t.login_session_token }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
           return send({ ok: true, msg: await S.connect('pickle', { inServer: true }) })
         }
