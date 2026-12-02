@@ -397,7 +397,7 @@ async function run() {
   const prof = async () => { try { const ch = await pc.getCharacter(); let b64; if (ch.avatar_url) { const r = await fetch(ch.avatar_url); if (r.ok) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-av-')), f = path.join(dir, 'a'); try { fs.writeFileSync(f, Buffer.from(await r.arrayBuffer())); execFileSync('/usr/bin/sips', ['-Z', '256', '-s', 'format', 'jpeg', f, '--out', f + '.jpg'], { stdio: 'ignore' }); b64 = fs.readFileSync(f + '.jpg').toString('base64') } finally { fs.rmSync(dir, { recursive: true, force: true }) } } } await api('POST', '/api/pickle/profile', { body: { name: ch.name, b64, ext: 'jpg' } }); log('피클 이름·얼굴 올림', ch.name, b64 ? '얼굴 있음' : '얼굴 없음') } catch (e) { log('피클 이름·얼굴 못 읽음', e.message) } }
   prof(); setInterval(prof, 30 * 60e3)
   stream(pc)
-  setInterval(() => watchCards(pc), 15000)
+  setInterval(() => watchCards(pc), 60000)   // 안전망 폴링(12-02: 15→60초로 늦춤). 실시간은 이벤트 줄기가 'room' 이벤트로 바로 watchCards를 돌린다. PC 상시 연결 시 피클 서버 호출을 4분의 1로 줄임
   setInterval(flushFree, 4000)
   for (;;) {
     try { const { seats: list, answers } = await api('GET', '/api/pickle'); for (const a of answers || []) answer(pc, a).catch((e) => log('카드 답 처리 실패', e.message)); for (const s of list) if (!seats.has(s.pid)) { seats.set(s.pid, true); api('POST', '/api/desk', { body: { got: [{ room: s.room, pid: s.pid }] } }).catch(() => {}); seat(pc, s) } }
