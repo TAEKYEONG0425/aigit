@@ -176,7 +176,7 @@ const MUSE = 'muse'; let museSeen = 0
 const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: !museSeen && !profiles().muse ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
 // 어사이드: Aside 브라우저의 대화(세션)마다 참가자 하나. 어사이드 다리(aside-bridge.mjs)가 세션 목록을 올리고 aside mcp의 exec로 이어서 말한다
 const ASIDE = 'aside'; let asideSeen = 0, asideList = []
-let pickleLogin = null, pickleKakao = null, dotsPending = null   // 설정 패널의 피클 로그인 진행(문자·카카오). 값은 메모리에만
+let pickleLogin = null, dotsPending = null   // 설정 패널의 피클 로그인 진행(문자). 값은 메모리에만
 const asideMachine = () => ({ id: ASIDE, label: '어사이드', error: null, sessions: Date.now() - asideSeen < 60000 ? [{ id: 'new', title: '새 대화' }, ...asideList].map((x) => ({ name: 'Aside - ' + x.title, sessionId: x.id, status: x.status === 'running' ? 'working' : 'idle', program: true })) : [] })
 // ChatGPT 닷츠(12-02): 닷츠는 바깥 프로그램용 API가 없어서, 사용자의 슬랙 DM으로 닷과 주고받는다(닷츠 다리 dots-bridge.mjs). 연결 정보 ~/.agenttalk/dots.json(0600)
 const DOTS = 'dots'; let dotsSeen = 0
@@ -219,9 +219,10 @@ setInterval(() => { try {
 } catch (e) { console.error('점검', e.message) } }, 2000)
 let TSH = { at: 0, host: null }   // Tailscale serve 주소(파일을 1초마다만 읽는다)
 const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h = JSON.parse(fs.readFileSync(path.join(HOME, 'tailscale.json'), 'utf8')).host || null } catch {} TSH = { at: Date.now(), host: h } } return TSH.host || '\u0000' }
-// 피클 서버 앞단(CloudFront 방화벽)이 PC에서의 새 로그인을 막을 때(12-02 확인: 문자 받기 요청에 설명 없는 403 HTML). 날것 오류 대신 알아듣게 안내한다
+// 피클 서버 앞단(CloudFront)이 문자 받기 요청을 막을 때(12-02 확인: 설명 없는 403 HTML). 피클 앱 1.1.22에는 reCAPTCHA Enterprise(봇 검사)가 들어 있어 앱 밖 요청은 통과하지 못한다. 흉내 내지 않고(우회 금지) 알아듣게 안내만 한다
+// 카카오 로그인은 넣었다가 뺐다(12-02 실사용 시험): 돌아오는 주소가 피클 앱 전용(kakao…://oauth)이라 PC에서는 피클 앱이 코드를 가져가고, 피클은 이미 가입된 전화번호의 카카오 가입을 받지 않는다
 const pickleBlocked = (e) => e?.status === 403 && typeof e.body === 'string' && /cloudfront|request blocked/i.test(e.body)
-const PICKLE_BLOCKED = '피클 서버가 지금 PC에서의 새 로그인을 받지 않습니다(피클 쪽 차단). 이미 로그인해 둔 연결은 그대로 쓸 수 있고, 새 로그인은 피클이 막은 동안 할 수 없습니다.'
+const PICKLE_BLOCKED = '피클이 PC에서의 새 로그인을 막고 있습니다(피클 앱 1.1.22부터 문자 보내기에 앱 안 보안 검사가 붙음). 이미 로그인해 둔 연결은 그대로 쓸 수 있습니다. 새 로그인은 피클이 PC 로그인을 열어 줄 때까지 할 수 없습니다.'
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
@@ -291,21 +292,7 @@ http.createServer(async (q, s) => {
           const f = path.join(HOME, 'pickle-session.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ login_session_token: t.login_session_token }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
           return send({ ok: true, msg: await S.connect('pickle', { inServer: true }) })
         }
-        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'kakao-start') { // 카카오 로그인 1: 인가 주소를 돌려준다(문자 로그인이 피클 쪽에서 막혔을 때 쓰는 정식 경로)
-          const { PickleClient } = await import('./vendor/openpickle/src/index.ts')
-          const a = await new PickleClient().requestKakaoAuthorizeUrl(); pickleKakao = { verifier: a.verifier, at: Date.now() }
-          return send({ ok: true, url: a.url })
-        }
-        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'kakao') { // 카카오 로그인 2: 붙여넣은 코드(또는 주소)로 토큰 교환 → 피클 세션 → 연결
-          if (!pickleKakao || Date.now() - pickleKakao.at > 10 * 60e3) throw bad('카카오 로그인을 다시 시작해 주세요')
-          const op = await import('./vendor/openpickle/src/index.ts'), c = new op.PickleClient()
-          const code = op.parseKakaoCode(String(body.code || '').trim())
-          const idToken = await c.exchangeKakaoCode(code, pickleKakao.verifier); pickleKakao = null
-          const t = await c.loginWithKakaoIdToken(idToken)
-          const f = path.join(HOME, 'pickle-session.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ login_session_token: t.login_session_token }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
-          return send({ ok: true, msg: await S.connect('pickle', { inServer: true }) })
-        }
-      } catch (e) { if (e.c) throw e; if (pickleBlocked(e)) throw bad(PICKLE_BLOCKED, 503); throw bad(String(e.message || e).slice(0, 400)) }
+      } catch (e) { if (e.c) throw e; if (pickleBlocked(e)) throw Object.assign(bad(PICKLE_BLOCKED, 503), { code: 'pickle_blocked' }); throw bad(String(e.message || e).slice(0, 400)) }
       throw bad('없는 설정 주소', 404)
     }
     if (seg[1] === DOTS && isOwner) { // 닷츠 다리: 맡을 자리
@@ -496,7 +483,7 @@ http.createServer(async (q, s) => {
       waiters.add(w); return w.check()
     }
     throw bad('없는 동작', 404)
-  } catch (e) { send({ error: e.message }, e.c || 400) }
+  } catch (e) { send({ error: e.message, ...(e.code && typeof e.code === 'string' && /^[a-z_]+$/.test(e.code) ? { code: e.code } : {}) }, e.c || 400) }   // code: 화면이 고른 언어로 바꿔 보여 줄 오류(12-02)
 }).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers()
   if (CFG.office?.enabled !== false && !process.env.AGENTTALK_NO_OFFICE) office = startOfficeSync({ cfg: CFG.office || {}, rooms: () => [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt), peers: () => Promise.all(machines.map(peersOf)), desk: () => desks.size > 0 || Date.now() - deskSeen < 35000,
     exec: async (p, body) => { const x = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'x-agenttalk': OWNER, 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || `HTTP ${x.status}`); return j } }) })
