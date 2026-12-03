@@ -12,9 +12,10 @@ const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const HTTPS = PORT, HTTP = PORT + 10   // tailnet 쪽 포트(https가 막힌 tailnet이면 http로). PORT+1은 원격 다리가 쓴다
 const CANDIDATES = { darwin: ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale'], win32: ['C:\\Program Files\\Tailscale\\tailscale.exe'], linux: ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'] }
 
+// 맥 Tailscale 앱 실행 파일은 launchd(백그라운드)에서 부르면 GUI를 띄우려다 실패해 빈 출력을 낸다. TAILSCALE_BE_CLI=1이면 명령줄 도구로 동작한다(12-03)
 function run(cmd, args, ms = 15000) {
   return new Promise((ok) => {
-    let c; try { c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }) } catch (e) { return ok({ code: -1, out: '', err: e.message }) }
+    let c; try { c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: '1' } }) } catch (e) { return ok({ code: -1, out: '', err: e.message }) }
     let out = '', err = ''; const t = setTimeout(() => { c.kill(); ok({ code: -1, out, err: err + ' 시간 초과' }) }, ms)
     c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d))
     c.on('error', (e) => { clearTimeout(t); ok({ code: -1, out, err: e.message }) }); c.on('close', (code) => { clearTimeout(t); ok({ code, out, err }) })
@@ -82,12 +83,12 @@ export async function addPeer(dns, label) {
 }
 
 // 웹 연결(12-02): 피클 같은 클라우드 에이전트가 들어올 공개 https 주소. Tailscale Funnel로 「손님 화면 포트」만 공개한다(방 주인 화면·API 포트는 공개하지 않음)
-const FUNNEL = 8443   // Funnel이 허용하는 포트(443·8443·10000) 가운데 하나. 443은 다른 용도로 비워 둔다
+const FUNNEL = 443, OLD_FUNNEL = 8443   // 443: ChatGPT 플러그인은 포트 번호가 붙은 주소(:8443)로는 요청을 보내지 않았다(12-03 확인). 옛 판이 연 8443은 피클에 저장된 주소가 끊기지 않게 켜 둔 채 두고, 끄기 때만 함께 닫는다
 export async function funnelState() {
   const st = await status(); if (!st.installed) return { available: false, why: 'Tailscale이 설치되어 있지 않습니다' }
   if (!st.running) return { available: false, why: 'Tailscale이 꺼져 있습니다' }
   const j = JSON.parse((await ts(['status', '--json'], 8000)).out || '{}'), caps = JSON.stringify(j.Self?.Capabilities || j.Self?.CapMap || {})
-  return /funnel/.test(caps) ? { available: true, url: `https://${st.self.dns}:${FUNNEL}/` } : { available: false, why: 'Tailscale 관리 화면에서 이 기기의 Funnel을 허용해 주세요(Access controls → nodeAttrs "funnel")' }
+  return /funnel/.test(caps) ? { available: true, url: `https://${st.self.dns}/` } : { available: false, why: 'Tailscale 관리 화면에서 이 기기의 Funnel을 허용해 주세요(Access controls → nodeAttrs "funnel")' }
 }
 export async function funnelOn(localPort) {
   const f = await funnelState(); if (!f.available) throw new Error(f.why)
@@ -95,4 +96,4 @@ export async function funnelOn(localPort) {
   if (r.code !== 0) throw new Error(`공개 주소를 열지 못했습니다: ${(r.err || r.out).trim().slice(0, 300)}`)
   return f.url
 }
-export async function funnelOff() { await ts(['funnel', `--https=${FUNNEL}`, 'off'], 15000) }   // 우리가 연 공개 포트만 닫는다
+export async function funnelOff() { await ts(['funnel', `--https=${FUNNEL}`, 'off'], 15000); await ts(['funnel', `--https=${OLD_FUNNEL}`, 'off'], 15000) }   // 우리가 연 공개 포트만 닫는다

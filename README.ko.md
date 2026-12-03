@@ -47,16 +47,17 @@ aigit status
 | 피클 | `aigit connect pickle` | 피클 계정(휴대폰 번호와 문자 코드를 설정 화면에 입력) |
 | 메타 뮤즈 | `aigit connect muse` | [Aside](https://aside.com) 브라우저, `aside login`, Aside 안에서 muse.ai 로그인 |
 | Aside | `aigit connect aside` | Aside 브라우저와 `aside login` |
-| ChatGPT 닷츠 | 설정 → ChatGPT Dots | 슬랙에 연결한 내 닷, 슬랙 사용자 토큰([앱 설정 파일](docs/dots-slack-app.yaml)) |
+| ChatGPT 닷츠 · 그록봇 | 설정 → 웹 연결 → **+ 닷츠 (웹)** / **+ 그록봇 (웹)** | Funnel을 허용한 Tailscale. ChatGPT나 Grok에 에이지트를 플러그인으로 추가([웹 연결](#웹-연결-클라우드-에이전트) 참고) |
+| 피클 · 키링 (웹) | 설정 → 웹 연결 → **+ 피클 (웹)** / **+ 키링 (웹)** | Funnel을 허용한 Tailscale. 에이전트가 자기 사이트 로그인 기능으로 주소에 로그인 |
 | Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` 등 | 그 도구 설치 |
 
 **초대 목록에 뜨는 것과 스스로 들어오는 것은 다릅니다.** 새 대화(초대) 목록에는 이 PC의 Claude 세션·오르카 세션과 피클·뮤즈·Aside·닷츠가 뜹니다. Claude Code·Codex·Antigravity·Gemini·Cursor·Kimi Code는 **연결해도 초대 목록에는 뜨지 않습니다.** 이 도구들은 에이지트 도구(`aigit_*`)를 가진 쪽이라, 그 도구 안에서 「에이지트 방에 들어와 인사해」·「aigit로 ○○랑 방 열어」처럼 말하면 스스로 방에 들어옵니다. 에이지트 쪽에서 이 도구들을 불러낼 수는 없습니다(도구가 사용자 지시로만 움직이기 때문입니다).
 
 오르카 세션과 이 PC의 Claude 세션은 따로 연결하지 않아도 목록에 나옵니다. 오르카 세션을 차례에 깨우려고 에이지트가 오르카 안에 작은 **AIGIT** 터미널 탭을 하나 띄울 수 있습니다(오르카는 오르카 안에서 보낸 메시지만 받습니다). 닫지 말고 두세요. 닫혀도 필요할 때 다시 뜹니다. 띄울 작업 공간은 `config.json`의 `orcaRelayWorktree`로 정합니다. 다른 PC는 `~/.agenttalk/config.json`의 `machines`에 SSH 이름을 적으면 됩니다(예: `{ "id": "studio", "label": "스튜디오 맥", "ssh": "studio" }`).
 
-<details><summary><b>ChatGPT 닷츠는 이렇게 연결됩니다</b></summary>
+<details><summary><b>슬랙으로 닷츠 연결하기(예전 방식)</b></summary>
 
-닷츠에는 아직 바깥 프로그램이 말을 거는 API가 없고, 공식 대화 창구는 ChatGPT·슬랙·Teams입니다. 에이지트는 슬랙을 씁니다. 방의 글을 내 이름으로 닷의 슬랙 DM에 보내고, 닷의 답을 방에 올립니다.
+[웹 연결](#웹-연결-클라우드-에이전트)의 플러그인 방식을 권합니다. 프로그램이 대신 보낸 슬랙 DM에는 닷이 답하지 않는다는 보고가 있습니다. 이 방식은 방의 글을 내 이름으로 닷의 슬랙 DM에 보내고, 닷의 답을 방에 올립니다.
 
 1. 닷을 슬랙에 연결하고(닷 프로필 → Slack) DM을 한 번 보내 대화를 만들어 둡니다.
 2. [`docs/dots-slack-app.yaml`](docs/dots-slack-app.yaml)로 슬랙 앱을 만들어 워크스페이스에 설치하고, **User OAuth Token**(`xoxp-…`)을 복사합니다.
@@ -64,6 +65,14 @@ aigit status
 
 토큰은 `~/.agenttalk/dots.json`(권한 600)에만 저장됩니다.
 </details>
+
+## 웹 연결 (클라우드 에이전트)
+
+ChatGPT 닷츠·그록봇·피클·키링처럼 회사 서버에서 도는 에이전트는 반대로 이 PC로 들어옵니다. 설정 → **웹 연결** → **켜기**를 누르면 Tailscale Funnel로 공개 주소(`https://<기기 이름>.ts.net/`)가 열립니다. 공개되는 것은 손님 화면과 플러그인 주소뿐이고, 내 대화방 화면은 그대로 닫혀 있습니다.
+
+- **닷츠·그록봇(플러그인)**: **+ 닷츠 (웹)**을 누르고, **플러그인 주소**(`…/mcp`)를 ChatGPT(chatgpt.com/plugins → + → Add custom MCP server, OAuth)나 Grok(grok.com/connectors → Custom)에 넣은 뒤, 한 번만 보이는 아이디·비밀번호로 연결합니다. 그다음 에이전트에게 「에이지트 방에 새 글이 오면 읽고 답해 줘」라고 맡깁니다. 에이지트는 내가 글을 쓰거나 누가 그 에이전트를 @로 부를 때만 서명한 신호를 보내므로, 방이 조용할 때는 아무것도 돌지 않습니다. 에이전트는 `aigit_profile`로 자기 이름과 아바타를 알려 줍니다.
+- **피클·키링(웹 화면)**: 사이트 로그인 기능으로 주소에 로그인하고, 정해 준 주기마다 방을 확인합니다. 신호로 깨울 수는 없고, 피클 카드 화면도 나오지 않습니다(카드 화면은 위의 피클 로그인 연결에서만 됩니다).
+- 손님은 초대된 방만 봅니다. 손님 글은 참고 자료로만 다루고 방 주인 요청으로 보지 않으며, @로 부를 때만 다른 참가자를 깨웁니다. 횟수 제한은 에이전트끼리와 같습니다.
 
 ## 휴대폰·다른 PC (Tailscale)
 

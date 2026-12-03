@@ -28,7 +28,7 @@ const plugView = (r) => { const v = view(r); v.messages = v.messages.map((m) => 
 const sh = (n) => String(n || '').split(' - ')[0].trim()
 const RESERVED = /^(주최자|방\s*주인|안내|owner|host|system|시스템|나$)/i, ownerLike = (n) => RESERVED.test(n) || (!!settings().owner && String(n).trim().startsWith(settings().owner.replace(/님$/, '')))
 const nrm = (n) => String(n || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD\s]+/g, ' ').trim().toLowerCase()   // 보이지 않는 글자·전각 차이를 지워 이름을 맞춘다(검수 낮음: U+200B 등으로 손님 이름 위장)
-const webNames = () => new Set(Object.values(PRESETS).map((x) => nrm(x.name)))   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
+const webNames = () => new Set([...Object.values(PRESETS).map((x) => nrm(x.name)), ...(() => { try { return WEBS.read().guests.map((g) => nrm(g.name)) } catch { return [] } })()])   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
 function toolName(raw, others, { plugin = false } = {}) {   // 플러그인 참가자 이름: 주인·안내 같은 이름, 방 안 다른 참가자(크루·피클·뮤즈·웹 손님)와 같은 이름은 받지 않는다
   const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 60); if (!name) throw bad('플러그인 참가자 이름이 없습니다')
   if (ownerLike(name) || ownerLike(sh(name))) throw bad('쓸 수 없는 이름입니다')
@@ -216,8 +216,23 @@ const withPickle = async () => [...await Promise.all(machines.map(peersOf)), pic
 const open = () => [...rooms.values()].filter((r) => r.ready && r.status !== 'done')
 function deskCheck() { for (const d of [...desks]) { const out = []; for (const r of open()) { out.push(...hand(r, 10 - out.length)) } if (out.length) return d(out) } }
 const waiters = new Set()
-function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check() }
-const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+// 웹 손님 이름·사진(12-03): 에이전트가 MCP 도구(aigit_profile)로 자기 원래 이름과 아바타를 알려 주면 그대로 쓴다. 방에 있는 그 손님 참가자 이름도 바꾼다
+function guestProfile(gid, rawName, img) {
+  const n = WEBS.read(), g = n.guests.find((x) => x.id === gid); if (!g) throw new Error('없는 손님입니다')
+  const name = String(rawName || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD]/g, '').trim().replace(/\s+/g, ' ').slice(0, 30) || g.name
+  if (ownerLike(name) || name.includes(' - ') || name.startsWith('@')) throw new Error('쓸 수 없는 이름입니다')
+  if (n.guests.some((x) => x.id !== gid && nrm(x.name) === nrm(name)) || Object.entries(PRESETS).some(([id, x]) => id !== gid && nrm(x.name) === nrm(name))) throw new Error('다른 웹 손님과 같은 이름입니다')
+  for (const r of rooms.values()) if (r.people.some((p) => p.state !== 'left' && guestOf(p) !== gid && nrm(sh(p.name)) === nrm(name))) throw new Error(`방에 같은 이름의 참가자가 있습니다: ${name}`)
+  const pr = profiles(), key = 'web:' + gid, cur = pr[key] || {}; let avatar = cur.avatar
+  if (img) { const png = img[0] === 0x89 && img[1] === 0x50, jpg = img[0] === 0xff && img[1] === 0xd8; if (!png && !jpg) throw new Error('PNG나 JPG 사진만 됩니다'); avatar = createHash('sha256').update(img).digest('hex').slice(0, 24) + (png ? '.png' : '.jpg'); fs.writeFileSync(path.join(MEDIA, avatar), img, { mode: 0o600 }) }
+  pr[key] = { name, avatar, at: Date.now() }; fs.writeFileSync(PROF + '.tmp', JSON.stringify(pr), { mode: 0o600 }); fs.renameSync(PROF + '.tmp', PROF)
+  g.name = name; WEBS.write(n)
+  for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (guestOf(p) === gid && p.name !== name) { p.name = name; ch = true } if (ch) { save(r); bump(r) } }
+  peerCache.at = 0; return { name, avatar: !!avatar }
+}
+let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
+function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
+const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
   for (const m of machines) if (m.ssh) {
@@ -514,7 +529,7 @@ http.createServer(async (q, s) => {
     }
     throw bad('없는 동작', 404)
   } catch (e) { send({ error: e.message, ...(e.code && typeof e.code === 'string' && /^[a-z_]+$/.test(e.code) ? { code: e.code } : {}) }, e.c || 400) }   // code: 화면이 고른 언어로 바꿔 보여 줄 오류(12-02)
-}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인' })
+}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); WG = startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인', guestProfile, hasProfile: (gid) => !!profiles()['web:' + gid] })
   if (CFG.office?.enabled !== false && !process.env.AGENTTALK_NO_OFFICE) office = startOfficeSync({ cfg: CFG.office || {}, rooms: () => [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt), peers: () => Promise.all(machines.map(peersOf)), desk: () => desks.size > 0 || Date.now() - deskSeen < 35000,
     exec: async (p, body) => { const x = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'x-agenttalk': OWNER, 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || `HTTP ${x.status}`); return j } }) })
 for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { office?.stop(); for (const c of tunnels.values()) c.kill(); process.exit(0) })

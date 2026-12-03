@@ -77,6 +77,14 @@ test('플러그인 열쇠: 예약 이름·남의 이름 거부, 플러그인 방
     // 방 주인이 다시 초대하면 기존 웹 손님 자리를 되살린다
     assert.equal((await call(own, 'POST', `rooms/${webRoom.id}/add`, { who: [{ machine: 'web', key: 'web:keyring' }] })).j.added, 1)
     assert.equal((await call(own, 'GET', `rooms/${webRoom.id}`)).j.people.find((p) => p.id === kr.id).state, 'joined')
+    // 닷츠·그록봇 웹 손님(12-03): 방 주인은 더해서 초대할 수 있고, 플러그인은 그 이름·아이콘을 쓸 수 없다
+    for (const [id, nm] of [['dots', '닷츠 (웹)'], ['grok', '그록봇 (웹)']]) {
+      assert.equal((await call(own, 'POST', 'setup/web/guest', { id })).status, 200)
+      const rr = (await call(own, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'web', key: 'web:' + id }] })).j
+      assert.equal(rr.people.find((p) => p.harness === id)?.name, nm)
+      assert.equal((await call(plug, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'tool', name: nm }] })).status, 400)
+      assert.equal((await call(plug, 'POST', 'rooms', { kind: 'chat', who: [{ machine: 'tool', name: 'X - ' + id, harness: id }] })).j.people[0].harness, 'tool')
+    }
   } finally { s.kill(); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
 })
 
@@ -88,4 +96,13 @@ test('chatAdd matcher: 웹 손님과 플러그인 참가자는 이름이 같아�
   assert.equal(added.mux, '웹 연결')
   assert.equal(r.people.length, 2)
   assert.equal(r.people[0].state, 'left')
+})
+
+test('웹 손님 글: @로 부른 참가자만 깨우고, 서로 부르기는 HOPS에서 멈춘다(12-03)', () => {
+  const r = R.newChat({ who: [{ name: '카맥 - x', machine: 'orca', orca: 'a' }, { name: '이음 - y', machine: 'orca', orca: 'b' }] }); const [k, y] = r.people
+  const g = R.chatAdd(r, { key: 'tool:닷츠 (웹)', name: '닷츠 (웹)', machine: 'tool', harness: 'dots', mux: '웹 연결' }, () => false)
+  R.chatPost(r, g, '그냥 한 말', { wake: 'hops' }); assert.equal(r.turn, null)
+  R.chatPost(r, g, '@카맥 확인해 줘', { wake: 'hops' }); assert.equal(r.turn, k.id); assert.ok(!(r.active || {})[y.id])
+  const before = r.hops; for (let i = 0; i < 20; i++) R.chatPost(r, g, '@카맥 또', { wake: 'hops' })
+  assert.ok(r.hops <= R.HOPS && r.hops >= before)
 })
