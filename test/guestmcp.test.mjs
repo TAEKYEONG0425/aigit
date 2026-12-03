@@ -101,6 +101,12 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     await nap(300); await api('POST', `rooms/${room.id}/tell`, { text: '셋째 글' })
     const rd2 = (await pend).result.structuredContent; assert.deepEqual(rd2.messages.map((m) => m.text), ['셋째 글']); assert.ok(Date.now() - t0 < 5000)
 
+    // 방 하나로 구독했어도, 방 주인이 초대한 다른 방에서 부르면 신호가 간다(12-03 블랙 크루 방)
+    const room2 = await api('POST', 'rooms', { kind: 'chat', who: [{ machine: 'web', key: 'web:dots' }] })
+    await nap(1000); const m0 = got.filter((x) => x.j.name === 'room.message').length
+    await api('POST', `rooms/${room2.id}/tell`, { text: '다른 방에서 부름' })
+    for (let i = 0; i < 40 && got.filter((x) => x.j.name === 'room.message').length === m0; i++) await nap(100)
+    const e2 = got.filter((x) => x.j.name === 'room.message').at(-1); assert.equal(e2.j.data.room, room2.id); assert.equal(e2.j.data.text, '다른 방에서 부름')
     // 방 주인이 다른 참가자만 @로 부르면 닷츠에게 신호를 보내지 않는다
     await api('POST', `rooms/${room.id}/add`, { who: [{ machine: 'tool', name: '테스터 - x' }] })
     await nap(1500)   // 앞 글(셋째 글)의 신호가 먼저 도착하게
