@@ -19,7 +19,7 @@ test('닷츠 다리 왕복', { timeout: 60000 }, async () => {
     s.end(JSON.stringify({ ok: false, error: 'unknown_method' }))
   }).listen(SP)
   fs.writeFileSync(path.join(H, 'dots.json'), JSON.stringify({ token: 'xoxp-test', channel: 'DDOT00001', name: 'My Dot' }))
-  const env = { ...process.env, AGENTTALK_HOME: H, AGENTTALK_PORT: String(PORT), AGENTTALK_NO_OFFICE: '1', AGENTTALK_LOCAL_PEERS: 'python', SLACK_API: `http://127.0.0.1:${SP}`, DOTS_POLL_MS: '300', DOTS_QUIET_MS: '1200' }
+  const env = { ...process.env, AGENTTALK_HOME: H, AGENTTALK_PORT: String(PORT), AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', SLACK_API: `http://127.0.0.1:${SP}`, DOTS_POLL_MS: '300', DOTS_QUIET_MS: '1200' }
   const srv = spawn(process.execPath, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
   try {
     for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await sleep(100) } }

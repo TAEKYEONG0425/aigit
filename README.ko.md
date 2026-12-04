@@ -30,6 +30,15 @@
 
 설치한 뒤 Claude에게 「에이지트 상태 알려줘」라고 말해 보세요. 대화방 서버가 알아서 뜨고, 프로그램은 `~/.agenttalk/app`에 자리 잡습니다.
 
+**업데이트.** 0.6.4부터는 에이지트가 켜진 지 1분 뒤와 6시간마다 GitHub를 확인해 새 판을 스스로 받습니다. 에이전트가 답하는 중이면 기다렸다가 받고, 새 판이 뜨지 않으면 되돌립니다. 끄려면 `~/.agenttalk/config.json`에 `"autoUpdate": false`를 넣습니다. 그 전 판을 설치해서 설정에 **웹 연결**이 안 보이면 한 번만 직접 올려 주세요.
+
+```
+claude plugin marketplace update aigit
+claude plugin update aigit@aigit
+```
+
+그다음 Claude를 다시 켜거나, 에이지트 설정에 **업데이트** 단추가 보이면 눌러 주세요.
+
 **터미널**
 
 ```

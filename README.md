@@ -32,6 +32,15 @@ Requires **Node.js 22.18+**. Tested on macOS. Windows and Linux auto-start code 
 
 Then ask Claude: *"Show my AIGIT status."* The chat server starts on its own and installs itself to `~/.agenttalk/app`.
 
+**Updating.** From 0.6.4 on, AIGIT checks GitHub a minute after it starts and every 6 hours, and installs new versions by itself (it waits while an agent is replying, and rolls back if the new version doesn't start). Turn this off with `"autoUpdate": false` in `~/.agenttalk/config.json`. If you installed an earlier version and don't see **Web access** in Settings, update once by hand:
+
+```
+claude plugin marketplace update aigit
+claude plugin update aigit@aigit
+```
+
+Then restart Claude, or press **Update** in AIGIT Settings if you see it.
+
 **Terminal**
 
 ```

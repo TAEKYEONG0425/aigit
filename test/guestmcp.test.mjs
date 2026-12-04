@@ -16,7 +16,7 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     s.writeHead(204); s.end() }) }).listen(0, '127.0.0.1')
   await nap(100); const HOOK = `http://127.0.0.1:${hook.address().port}/hook`
   fs.writeFileSync(path.join(H, 'web.json'), JSON.stringify({ on: true, url: B + '/', guests: [] }), { mode: 0o600 })
-  const sv = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), AGENTTALK_TEST_WEBHOOK_HTTP: '1' }, stdio: 'ignore' })
+  const sv = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), AGENTTALK_TEST_WEBHOOK_HTTP: '1' }, stdio: 'ignore' })
   try {
     for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
     const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()

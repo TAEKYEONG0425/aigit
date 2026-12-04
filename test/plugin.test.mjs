@@ -17,7 +17,7 @@ test('tool 참가자는 차례 줄에 들지 않고, 주인 글은 이름이 아
 
 test('플러그인 열쇠: 예약 이름·남의 이름 거부, 플러그인 방만 보기, 방금 더한 코드만, 주인 동작 막힘', { timeout: 60000 }, async () => {
   const H = fs.mkdtempSync(path.join(os.tmpdir(), 'aigit-p-')), PORT = 48975
-  const s = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT) }, stdio: 'ignore' })
+  const s = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT) }, stdio: 'ignore' })
   try {
     for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
     const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim(), plug = fs.readFileSync(path.join(H, 'plugin.token'), 'utf8').trim()

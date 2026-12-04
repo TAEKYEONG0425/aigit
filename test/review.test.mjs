@@ -9,7 +9,7 @@ test('한 번에 10통, 재시작 때 건넨 사람 유지', { timeout: 60000 },
   fs.mkdirSync(path.join(H, 'rooms'))
   const pr = (o) => ({ id: 'p' + Math.random(), token: 't', sessionId: 'x', bridge: null, seen: 0, given: 0, strikes: 0, error: null, ...o })
   fs.writeFileSync(path.join(H, 'rooms', 'abcd.json'), JSON.stringify({ id: 'abcd', topic: 'x', rounds: 1, status: 'gathering', createdAt: Date.now(), handedAt: Date.now(), ready: true, queue: [], calls: [], messages: [], turn: null, people: [pr({ name: 'a', machine: 'local', state: 'joined' }), pr({ name: 'b', machine: 'mac-one', state: 'invited', handed: true })] }))
-  c = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: PORT }, stdio: 'ignore' })
+  c = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: PORT }, stdio: 'ignore' })
   for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
   const t = fs.readFileSync(path.join(H, 'owner.token'), 'utf8'), api = async (p, b) => (await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: b ? 'POST' : 'GET', headers: { 'x-agenttalk': t }, body: b && JSON.stringify(b) })).json()
   await nap(4000); assert.equal((await api('rooms/abcd')).status, 'gathering')
@@ -21,7 +21,7 @@ test('맥 one 연결을 기다리는 방을 지우면 되살아나지 않는다'
   const H2 = fs.mkdtempSync(path.join(os.tmpdir(), 'agenttalk-d-')), b2 = path.join(H2, 'bin'); fs.mkdirSync(b2)
   fs.writeFileSync(path.join(b2, 'ssh'), `#!/bin/sh\ncase "$*" in *-N*) exec sleep 60;; *python3*) echo '[{"sessionId":"r","name":"원격 - x","status":"idle","bridgeSessionId":"s1"}]';; *) sleep 4; cat >/dev/null;; esac\n`, { mode: 0o755 })
   fs.writeFileSync(path.join(b2, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"a","name":"가 - x","status":"idle"}]'\n`, { mode: 0o755 })
-  const run = () => spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: b2 + ':' + process.env.PATH, AGENTTALK_HOME: H2, AGENTTALK_NO_OFFICE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: 48996 }, stdio: 'ignore' })
+  const run = () => spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: b2 + ':' + process.env.PATH, AGENTTALK_HOME: H2, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: 48996 }, stdio: 'ignore' })
   const ready = async () => { for (let i = 0; i < 50; i++) { try { await fetch('http://127.0.0.1:48996/api/hello'); return } catch { await nap(100) } } }
   let s2 = run(); await ready()
   const t = fs.readFileSync(path.join(H2, 'owner.token'), 'utf8'), api = async (p, b) => (await fetch(`http://127.0.0.1:48996/api/${p}`, { method: b ? 'POST' : 'GET', headers: { 'x-agenttalk': t }, body: b && JSON.stringify(b) })).json()
@@ -34,7 +34,7 @@ test('맥 one 연결을 기다리는 방을 지우면 되살아나지 않는다'
 test('끝난 방 이어서 진행: 떠난 사람에게 초대가 다시 나간다', { timeout: 30000 }, async () => {
   const H3 = fs.mkdtempSync(path.join(os.tmpdir(), 'agenttalk-u-')), b3 = path.join(H3, 'bin'); fs.mkdirSync(b3)
   fs.writeFileSync(path.join(b3, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"a","appId":"local_a","name":"가 - x","status":"idle"},{"sessionId":"b","appId":"local_b","name":"나 - x","status":"resting"}]'\n`, { mode: 0o755 })
-  const s3 = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: b3 + ':' + process.env.PATH, AGENTTALK_HOME: H3, AGENTTALK_NO_OFFICE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: 48986 }, stdio: 'ignore' })
+  const s3 = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: b3 + ':' + process.env.PATH, AGENTTALK_HOME: H3, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: 48986 }, stdio: 'ignore' })
   for (let i = 0; i < 50; i++) { try { await fetch('http://127.0.0.1:48986/api/hello'); break } catch { await nap(100) } }
   const t = fs.readFileSync(path.join(H3, 'owner.token'), 'utf8'), api = async (p, b) => (await fetch(`http://127.0.0.1:48986/api/${p}`, { method: b ? 'POST' : 'GET', headers: { 'x-agenttalk': t }, body: b && JSON.stringify(b) })).json()
   const r = await api('rooms', { topic: 't', goal: 'g', who: [{ machine: 'local', key: 'local_a', mod: true }, { machine: 'local', key: 'local_b' }] })

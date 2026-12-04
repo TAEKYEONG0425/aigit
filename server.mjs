@@ -230,6 +230,22 @@ function guestProfile(gid, rawName, img) {
   for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (guestOf(p) === gid && p.name !== name) { p.name = name; ch = true } if (ch) { save(r); bump(r) } }
   peerCache.at = 0; return { name, avatar: !!avatar }
 }
+// 자동 업데이트(12-04): Claude Code 플러그인은 바깥 마켓플레이스를 스스로 올리지 않아 옛 판(0.4.x)에 머문 사용자가 웹 연결을 못 봤다.
+// 서버가 1분 뒤와 6시간마다 GitHub 최신 판을 보고, 새 판이면 버튼 업데이트와 같은 길(받기·되돌리기 감시·플러그인 판 맞추기)로 받는다.
+// 개발 폴더(설정 "app")·설정 autoUpdate:false·방에서 답하는 중이면 하지 않고, 같은 판이 한 번 되돌려졌으면 다시 하지 않는다
+async function autoUpdate() {
+  try {
+    if (process.env.AGENTTALK_NO_AUTOUPDATE || settings().app || settings().autoUpdate === false) return
+    if ([...rooms.values()].some((r) => r.turn || Object.keys(r.active || {}).length)) { setTimeout(autoUpdate, 30 * 60e3); return }   // 답하는 중엔 미룬다
+    const U = await import('./update.mjs'), info = await U.check(); if (!info.available || info.pinned) return
+    let failed = null; try { failed = JSON.parse(fs.readFileSync(path.join(HOME, 'update-failed.json'), 'utf8')) } catch {}
+    if (failed && failed.version === info.latest.version) return
+    const S = await import('./setup.mjs'), r = await U.apply()
+    console.log(new Date().toISOString(), '자동 업데이트', r.from.version, '→', r.to.version)
+    U.watch({ target: r.prev.replace(/\.prev$/, ''), prev: r.prev, ver: r.to.version, port: PORT, restart: S.serverRestartCmd() }); setTimeout(() => S.restartAll(), 500)
+  } catch (e) { console.error(new Date().toISOString(), '자동 업데이트 못 함', String(e.message || e).slice(0, 200)) }
+}
+setTimeout(autoUpdate, 60e3).unref?.(); setInterval(autoUpdate, 6 * 3600e3).unref?.()
 let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
 function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
 const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
