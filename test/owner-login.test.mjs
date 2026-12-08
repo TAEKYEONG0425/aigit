@@ -103,7 +103,7 @@ test('방 주인 로그인: 공개 도메인에서 미인증 차단·로그인 �
     // 1) 공개 도메인 + 미인증: 대화방 화면·API는 막고, 로그인 화면으로 보낸다
     let r = await ext({ path: '/' }); assert.equal(r.status, 303); assert.equal(r.headers.location, '/login')
     r = await ext({ path: '/login' }); assert.equal(r.status, 200)
-    assert.match(r.text, /AIGIT/); assert.match(r.text, /비밀번호/); assert.match(r.text, /QR/)
+    assert.match(r.text, /NORR/); assert.match(r.text, /비밀번호/); assert.match(r.text, /QR/)
     assert.equal((await ext({ path: '/api/rooms' })).status, 401)
     assert.equal((await ext({ path: '/api/setup' })).status, 401)
     assert.equal((await ext({ path: '/api/hello' })).status, 401)
