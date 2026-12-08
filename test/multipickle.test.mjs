@@ -8,8 +8,12 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import * as P from '../pickles.mjs'
 import * as R from '../room.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from '../pickle-passkey.mjs'
+import { winStartupScript } from '../setup.mjs'
 
 const D = path.resolve(import.meta.dirname, '..'), nap = (ms) => new Promise((k) => setTimeout(k, ms))
+const NODE = process.execPath   // PATH의 node에 기대지 않는다(시험을 돌린 그 node로 띄운다)
+// 서버 프로세스를 확실히 내리고 **exit까지 기다린다**(같은 포트로 다시 띄울 때 EADDRINUSE가 나지 않게)
+const stop = (c) => new Promise((ok) => { if (!c || c.exitCode !== null || c.signalCode) return ok(); c.once('exit', () => ok()); try { c.kill('SIGTERM') } catch { return ok() } setTimeout(() => { try { c.kill('SIGKILL') } catch {} ok() }, 5000) })
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aigit-mp-'))
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4a10000000049454e44ae426082', 'hex')
 const writeSession = (home, id) => { const f = P.paths(home, id).session; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ login_session_token: 'test-' + id }), { mode: 0o600 }) }
@@ -114,7 +118,7 @@ test('피클 여럿: 초대 목록·자리·카드 답이 피클마다 따로 �
   const H = tmp(), PORT = 48995, bin = path.join(H, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"crew1","name":"크루 - 집","status":"idle"},{"sessionId":"crew2","name":"금콩 - 집","status":"idle"}]'\n`, { mode: 0o755 })
-  const sv = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT) }, stdio: 'ignore' })
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT) }, stdio: 'ignore' })
   try {
     for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
     const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
@@ -213,7 +217,7 @@ test('피클 다리 두 개: 같은 방에서 서로의 자리를 가로채지 �
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"crew1","name":"크루 - 집","status":"idle"}]'\n`, { mode: 0o755 })
   const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1' }
-  const sv = spawn('node', [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
   const bridges = []
   try {
     for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
@@ -224,7 +228,7 @@ test('피클 다리 두 개: 같은 방에서 서로의 자리를 가로채지 �
     writeSession(H, A.id); writeSession(H, B.id)
     const room = await api('POST', 'rooms', { kind: 'chat', who: [{ machine: 'pickle', key: 'pickle:' + A.id }, { machine: 'pickle', key: 'pickle:' + B.id }] })
     assert.equal(room.people.length, 2)
-    for (const id of [A.id, B.id]) bridges.push(spawn('node', [path.join(D, 'pickle-bridge.mjs'), 'run', '--id', id], { env, stdio: 'ignore' }))
+    for (const id of [A.id, B.id]) bridges.push(spawn(NODE, [path.join(D, 'pickle-bridge.mjs'), 'run', '--id', id], { env, stdio: 'ignore' }))
     // 두 다리가 방에 들어와(joined) 기다릴 때까지
     let joined = false
     for (let i = 0; i < 60 && !joined; i++) { await nap(500); const r = await api('GET', `rooms/${room.id}`); joined = r.people.every((p) => p.state === 'joined') }
@@ -238,4 +242,146 @@ test('피클 다리 두 개: 같은 방에서 서로의 자리를 가로채지 �
     // 피클마다 자기 세션·PID·로그 자리를 쓴다
     for (const id of [A.id, B.id]) { assert.ok(fs.existsSync(P.paths(H, id).log), '피클별 로그'); assert.ok(fs.existsSync(P.paths(H, id).pid), '피클별 PID') }
   } finally { for (const b of bridges) b.kill('SIGTERM'); sv.kill(); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+// ── 윈도우·자동 실행이 안 되는 PC에서도 「연결됨 · 멈춤」으로 굳지 않는다(12-09) ──
+test('윈도우 시작 스크립트: sh.Run 의 인용이 VBScript 문법에 맞는다', () => {
+  const argv = ['C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\태경\\aigit\\pickle-bridge.mjs', 'run', '--id', 'p1a2b3c4d']
+  const src = winStartupScript(argv, { dir: 'C:\\Users\\태경\\aigit', env: { AGENTTALK_HOME: 'C:\\Users\\태경\\.agenttalk' } })
+  assert.match(src, /^Set sh = CreateObject\("WScript\.Shell"\)\r\n/)
+  assert.match(src, /sh\.Environment\("Process"\)\("AGENTTALK_HOME"\) = "C:\\Users\\태경\\\.agenttalk"/)
+  const line = src.split('\r\n').find((l) => l.startsWith('sh.Run '))
+  assert.ok(line, 'sh.Run 줄이 있다')
+  const expr = line.slice('sh.Run '.length).replace(/, 0, False$/, '')
+  // VBS 문자열 리터럴을 문법대로 읽는다: 닫는 따옴표에서 끝나고, 안쪽 따옴표는 두 개로 적혀 있다
+  assert.equal(expr[0], '"')
+  let i = 1, out = ''
+  for (;;) {
+    assert.ok(i < expr.length, 'VBS 문자열이 닫히지 않았다')
+    if (expr[i] === '"') { if (expr[i + 1] === '"') { out += '"'; i += 2; continue } i++; break }
+    out += expr[i++]
+  }
+  assert.equal(i, expr.length, '리터럴 뒤에 남는 글자가 없다(VBScript 문법 오류 없음)')
+  assert.equal(out, argv.map((a) => `"${a}"`).join(' '), '인자마다 큰따옴표로 감싼 명령줄이 그대로 전달된다')
+})
+
+test('자동 실행이 안 되는 PC에서도 피클을 연결하면 다리가 실제로 뜬다', { timeout: 120000 }, async () => {
+  const H = tmp(), PORT = 48997, bin = path.join(H, 'bin')
+  fs.mkdirSync(bin)
+  // systemctl 대역: 등록은 성공한 것처럼 끝나지만 아무 프로세스도 띄우지 않는다(시작 스크립트·systemd가 못 뜨는 PC)
+  fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> "$0.log"\nexit 0\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[]'\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1' }
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const call = async (m, p, b, key = own) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': key }, body: b === undefined ? undefined : JSON.stringify(b) }); return { status: x.status, j: await x.json().catch(() => ({})) } }
+    const A = (await call('POST', 'setup/pickle/add', { name: '금콩' })).j
+    writeSession(H, A.id)
+    // 연결(설정 화면의 「QR로 연결」·「다시 연결」이 마치는 길) → 자동 실행이 안 되면 서버가 직접 띄운다
+    const r = await call('POST', 'setup/connect', { name: 'pickle:' + A.id })
+    assert.equal(r.status, 200)
+    assert.match(r.j.msg, /직접 실행/, '자동 실행이 안 되면 직접 실행했다고 알린다')
+    let p = (await call('GET', 'setup/pickle')).j.pickles.find((x) => x.id === A.id)
+    assert.equal(p.installed, true, '자동 실행 등록 파일은 있다')
+    assert.equal(p.running, true, '「연결됨 · 멈춤」이 아니라 실제로 돈다')
+    const pid = Number(fs.readFileSync(P.paths(H, A.id).pid, 'utf8'))
+    assert.equal(P.running(H, A.id), true)
+    // 다시 연결해도 같은 다리를 두 번 띄우지 않는다
+    const r2 = await call('POST', 'setup/connect', { name: 'pickle:' + A.id })
+    assert.equal(r2.status, 200)
+    assert.equal(Number(fs.readFileSync(P.paths(H, A.id).pid, 'utf8')), pid)
+    // 다리가 죽으면 서버가 다시 켠다(서버를 다시 띄우면 5초 뒤 점검에서)
+    process.kill(pid, 'SIGTERM')
+    for (let i = 0; i < 40 && P.running(H, A.id); i++) await nap(100)
+    assert.equal(P.running(H, A.id), false)
+    // 예전에는 sv를 그대로 둔 채 같은 포트로 sv2를 띄어 sv2가 EADDRINUSE로 바로 끝났다(재시작 점검이 한 번도 안 돌고,
+    // sv가 뜰 때 건 5초 점검이 마침 겹칠 때만 통과해 실행마다 갈렸다). sv를 완전히 내려 포트를 비운 뒤 띄운다
+    await stop(sv)
+    const sv2 = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+    try {
+      let bound = false
+      for (let i = 0; i < 50 && !bound; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); bound = true } catch { await nap(100) } }
+      assert.equal(bound, true, '새 서버가 같은 포트에 떴다(EADDRINUSE 아님)')
+      let up = false
+      for (let i = 0; i < 60 && !up; i++) { await nap(500); up = P.running(H, A.id) }
+      assert.equal(up, true, '서버가 죽은 피클 다리를 다시 켰다')
+    } finally { await stop(sv2) }
+  } finally { await stop(sv); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+// ── systemd가 없는 리눅스(오라클 VM·컨테이너 등): 등록 실패로 연결이 400이 되지 않는다(12-09 검수 3) ──
+test('systemd가 없어 자동 실행 등록이 실패해도 피클 연결은 성공하고 다리가 뜬다', { timeout: 120000 }, async () => {
+  const H = tmp(), PORT = 48992, bin = path.join(H, 'bin')
+  fs.mkdirSync(bin)
+  // systemctl 대역: systemd가 없는 PC처럼 등록(--user enable)에서 이유를 남기고 실패한다(예전 code는 이 예외를 그대로 올려 400이었다)
+  fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\necho "System has not been booted with systemd as init system (PID 1). Can't operate." >&2\nexit 1\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[]'\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1' }
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const call = async (m, p, b) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': own }, body: b === undefined ? undefined : JSON.stringify(b) }); return { status: x.status, j: await x.json().catch(() => ({})) } }
+    const A = (await call('POST', 'setup/pickle/add', { name: '금콩' })).j
+    writeSession(H, A.id)
+    // 설정 화면의 「QR로 연결」·「다시 연결」이 마치는 길
+    const r = await call('POST', 'setup/connect', { name: 'pickle:' + A.id })
+    assert.equal(r.status, 200, '등록 실패 때문에 연결이 400으로 끝나지 않는다')
+    assert.match(r.j.msg, /직접 실행/, '직접 실행으로 넘어갔다고 알린다')
+    assert.doesNotMatch(r.j.msg, /systemd 등록 실패/, 'systemctl 오류를 화면에 실패로 올리지 않는다')
+    const p = (await call('GET', 'setup/pickle')).j.pickles.find((x) => x.id === A.id)
+    assert.equal(p.running, true, '「연결됨 · 멈춤」이 아니라 실제로 돈다')
+    assert.equal(P.running(H, A.id), true)
+  } finally { await stop(sv); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+// ── 자가 복구 간격(12-09 검수 2): 한 번 성공했다고 5분을 건너뛰지 않는다 ──
+test('죽은 피클 다리를 다음 점검마다 다시 켠다(성공 뒤 5분 방치 없음)', { timeout: 180000 }, async () => {
+  const H = tmp(), PORT = 48993, bin = path.join(H, 'bin')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\nexit 0\n`, { mode: 0o755 })   // 등록은 되지만 아무것도 안 띄운다
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[]'\n`, { mode: 0o755 })
+  // 점검 주기는 시험에서만 짧게(기본 60초)
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1', AGENTTALK_HEAL_MS: '400' }
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  const waitDead = async (id) => { for (let i = 0; i < 50 && P.running(H, id); i++) await nap(100); assert.equal(P.running(H, id), false) }
+  const waitAlive = async (id) => { for (let i = 0; i < 60; i++) { await nap(500); if (P.running(H, id)) return true } return false }
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const call = async (m, p, b) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': own }, body: b === undefined ? undefined : JSON.stringify(b) }); return { status: x.status, j: await x.json().catch(() => ({})) } }
+    const A = (await call('POST', 'setup/pickle/add', { name: '금콩' })).j
+    writeSession(H, A.id)
+    assert.equal((await call('POST', 'setup/connect', { name: 'pickle:' + A.id })).status, 200)
+    await nap(3500)   // 연결 직후 돌고 있는 점검(살아 있는지 2.5초 보는 구간)을 먼저 끝낸다
+    // 1차: 점검이 스스로 다시 켜는지
+    process.kill(Number(fs.readFileSync(P.paths(H, A.id).pid, 'utf8')), 'SIGTERM')
+    await waitDead(A.id)
+    assert.equal(await waitAlive(A.id), true, '죽은 다리를 다시 켰다')
+    await nap(3000)   // 다시 켠 것을 점검이 성공으로 받아들일 때까지(2.5초 생존 확인)
+    assert.equal(P.running(H, A.id), true, '다시 켠 다리가 살아 있다')
+    // 2차: 방금 성공한 다리를 또 죽여도 5분을 기다리지 않는다(예전 code는 healAt 때문에 최대 5분 건너뛰었다)
+    process.kill(Number(fs.readFileSync(P.paths(H, A.id).pid, 'utf8')), 'SIGTERM')
+    await waitDead(A.id)
+    assert.equal(await waitAlive(A.id), true, '한 번 성공한 뒤에도 다음 점검에서 다시 켰다')
+  } finally { await stop(sv); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+test('다리 --id: 잘못된 id는 기본 피클로 조용히 붙지 않고 멈춘다', async () => {
+  const H = tmp()
+  const run = (args) => new Promise((ok) => {
+    const c = spawn(NODE, [path.join(D, 'pickle-bridge.mjs'), 'status', ...args], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_PORT: '48998' }, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = '', err = ''
+    c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d))
+    c.on('exit', (code) => ok({ code, out, err }))
+  })
+  try {
+    const bad = await run(['--id', 'Bad Id!'])
+    assert.notEqual(bad.code, 0)
+    assert.match(bad.err, /피클 id가 올바르지 않습니다/)
+    const eq = await run(['--id=ptest123'])
+    assert.match(eq.out, /피클: ptest123/)   // --id=<id> 꼴도 받는다
+  } finally { fs.rmSync(H, { recursive: true, force: true }) }
 })
