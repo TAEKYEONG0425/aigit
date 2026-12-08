@@ -84,6 +84,8 @@ const startupDir = () => path.join(process.env.APPDATA || path.join(os.homedir()
 const vbsPath = (k) => path.join(startupDir(), `${label(k)}.vbs`)
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const sd = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`   // systemd 값(검수 낮음 2)
+// WorkingDirectory= 는 systemd가 따옴표를 풀지 않아 "…"로 감싸면 「path is not absolute」로 유닛이 아예 안 뜬다(12-09 오라클에서 확인). 경로는 그대로 쓰고 %만 살린다
+const sdPath = (s) => String(s).replace(/%/g, '%%')
 function install(k) {
   const s = need(k), argv = [NODE, path.join(DIR, s.file), ...s.args], log = path.join(HOME, `${fileBase(k)}.out`)
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
@@ -116,7 +118,7 @@ function install(k) {
     spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true })
   } else {
     const p = unitPath(k); fs.mkdirSync(path.dirname(p), { recursive: true })
-    fs.writeFileSync(p, `[Unit]\nDescription=AIGIT ${k}\n\n[Service]\nExecStart=${argv.map(sd).join(' ')}\nWorkingDirectory=${sd(DIR)}\nEnvironment=${sd('PATH=' + envPath())}\n${Object.entries(extraEnv()).map(([n, v]) => `Environment=${sd(n + '=' + v)}\n`).join('')}Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`)
+    fs.writeFileSync(p, `[Unit]\nDescription=AIGIT ${k}\n\n[Service]\nExecStart=${argv.map(sd).join(' ')}\nWorkingDirectory=${sdPath(DIR)}\nEnvironment=${sd('PATH=' + envPath())}\n${Object.entries(extraEnv()).map(([n, v]) => `Environment=${sd(n + '=' + v)}\n`).join('')}Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`)
     spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
     const r = spawnSync('systemctl', ['--user', 'enable', '--now', label(k)], { encoding: 'utf8' })
     if (r.status !== 0) throw new Error(`${s.label} systemd 등록 실패: ${(r.stderr || '').trim()}`)
