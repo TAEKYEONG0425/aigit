@@ -183,7 +183,7 @@ export function chatTell(r, text, ctx) {
   post(r, HOST, text, 'owner'); if (ctx) r.messages[r.messages.length - 1].ctx = ctx   // 피클 단추로 보낸 글이면 어느 카드의 몇 번째 단추인지(피클 앱과 같은 context)
   const c = called(r, text)
   const ids = (c.length ? c : r.people.filter(live).map((p) => p.id)).filter(turnable(r))
-  r.hops = 0
+  r.hops = 0; r.hopsBy = {}   // 방 주인 글이 오면 손님마다의 @부름 횟수도 새로 센다(12-05)
   for (const id of ids) activate(r, id)
 }
 export function chatSay(r, p, text) {
@@ -197,7 +197,11 @@ export function chatPost(r, p, text, { wake = true } = {}) {   // 플러그인 �
   if (p.state === 'left') throw new Error('대화방에서 나온 상태입니다')
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, p.name, text, 'talk', p.id)
-  if (wake === 'hops') { for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) if (r.hops < HOPS) { r.hops++; activate(r, id) } return }
+  if (wake === 'hops') {   // 횟수는 손님마다 따로 센다(12-05): 손님이 여럿이어도 서로의 @부름 한도를 잡아먹지 않는다
+    const m = r.hopsBy || (r.hopsBy = {})
+    for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) { if ((m[p.id] || 0) >= HOPS) break; m[p.id] = (m[p.id] || 0) + 1; activate(r, id) }
+    return
+  }
   r.hops = 0
   if (wake) for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) activate(r, id)
 }

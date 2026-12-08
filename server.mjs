@@ -12,7 +12,7 @@ import { settings } from './settings.mjs'
 import { localPeers } from './peers.mjs'
 import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
-import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
+import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf, cleanName, MAX_GUESTS } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
@@ -27,6 +27,7 @@ const PLUG = (() => { try { const t = fs.readFileSync(PF, 'utf8').trim(); if (/^
 const plugOK = (r) => R.isChat(r) && (r.plugins === true || (r.via === 'plugin' && r.plugins !== false))   // 플러그인이 연 방도 방 주인이 닫으면 닫힘(재검수 낮음 1)
 const plugView = (r) => { const v = view(r); v.messages = v.messages.map((m) => (m.kind === 'card' ? { ...m, card: { ...m.card, live: undefined, password: undefined } } : m)); return v }
 const sh = (n) => String(n || '').split(' - ')[0].trim()
+const stamp = (t) => { const d = new Date(t + 9 * 3600e3), z = (x) => String(x).padStart(2, '0'); return `${d.getUTCFullYear()}-${z(d.getUTCMonth() + 1)}-${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}` }   // 링콩 앱이 보는 시각(KST)
 const RESERVED = /^(주최자|방\s*주인|안내|owner|host|system|시스템|나$)/i, ownerLike = (n) => RESERVED.test(n) || (!!settings().owner && String(n).trim().startsWith(settings().owner.replace(/님$/, '')))
 const nrm = (n) => String(n || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD\s]+/g, ' ').trim().toLowerCase()   // 보이지 않는 글자·전각 차이를 지워 이름을 맞춘다(검수 낮음: U+200B 등으로 손님 이름 위장)
 const webNames = () => new Set([...Object.values(PRESETS).map((x) => nrm(x.name)), ...(() => { try { return WEBS.read().guests.map((g) => nrm(g.name)) } catch { return [] } })()])   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
@@ -231,6 +232,28 @@ function guestProfile(gid, rawName, img) {
   for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (guestOf(p) === gid && p.name !== name) { p.name = name; ch = true } if (ch) { save(r); bump(r) } }
   peerCache.at = 0; return { name, avatar: !!avatar }
 }
+// 웹 손님을 여럿 두기(12-05): 이름·아바타는 손님마다(profiles의 web:<id>), 로그인 아이디도 따로다.
+// 이름·아바타는 aigit_profile(MCP)과 같은 규칙·같은 저장소를 쓴다. 아바타는 data URL 또는 base64(PNG·JPG, 140KB 이하)
+function avatarBuf(v) {
+  const s = String(v || '').trim().replace(/^data:image\/(?:png|jpe?g);base64,/i, '')
+  if (!s) return null
+  const b = Buffer.from(s, 'base64')
+  if (!b.length) throw bad('아바타 그림이 비었습니다')
+  if (b.length > 140 * 1024) throw bad('아바타는 140KB 이하 그림으로 올려 주세요')
+  return b
+}
+function webAddGuest(body = {}) {
+  const want = String(body.id || '').trim(), existed = !!want && WEBS.read().guests.some((g) => g.id === want)
+  const g = WEBS.add({ id: want, name: body.name, user: body.user })   // id·이름·로그인 아이디 검사(손님끼리 겹치지 않게)
+  let prof = { name: g.name, avatar: false }
+  if (cleanName(body.name) || body.avatar) {   // 이름·사진을 정해 준 경우에만 profiles에 쓴다(안 정하면 그 손님의 에이전트가 aigit_profile로 알려 준다)
+    try { prof = guestProfile(g.id, cleanName(body.name) || g.name, body.avatar ? avatarBuf(body.avatar) : null) }   // 방 참가자와 겹치는 이름·아바타 검사
+    catch (e) { if (!existed) WEBS.remove(g.id); peerCache.at = 0; throw e }   // 만들다 만 손님은 남기지 않는다
+  }
+  peerCache.at = 0
+  return { id: g.id, name: prof.name, avatar: !!prof.avatar, custom: !!g.custom, ...WEBS.newPass(g.id) }
+}
+function webPass(gid) { const g = WEBS.guest(gid); if (!g) throw bad('없는 손님입니다', 404); return { id: g.id, name: g.name, ...WEBS.newPass(g.id) } }
 // 자동 업데이트(12-04): Claude Code 플러그인은 바깥 마켓플레이스를 스스로 올리지 않아 옛 판(0.4.x)에 머문 사용자가 웹 연결을 못 봤다.
 // 서버가 1분 뒤와 6시간마다 GitHub 최신 판을 보고, 새 판이면 버튼 업데이트와 같은 길(받기·되돌리기 감시·플러그인 판 맞추기)로 받는다.
 // 개발 폴더(설정 "app")·설정 autoUpdate:false·방에서 답하는 중이면 하지 않고, 같은 판이 한 번 되돌려졌으면 다시 하지 않는다
@@ -249,7 +272,7 @@ async function autoUpdate() {
 setTimeout(autoUpdate, 60e3).unref?.(); setInterval(autoUpdate, 6 * 3600e3).unref?.()
 let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
 function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
-const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+const view = (r) => ({ ...r, hopsBy: undefined, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
   for (const m of machines) if (m.ssh) {
@@ -273,7 +296,7 @@ http.createServer(async (q, s) => {
     if (q.method === 'GET' && seg[0] === 'assets' && /^[a-z]+\.(png|svg)$/.test(seg[1] || '') && fs.existsSync(path.join(DIR, 'assets', seg[1]))) { s.writeHead(200, { 'content-type': seg[1].endsWith('.svg') ? 'image/svg+xml' : 'image/png', 'cache-control': 'max-age=86400' }); return s.end(fs.readFileSync(path.join(DIR, 'assets', seg[1]))) } // 하네스 아이콘(공개 그림)
     if (seg[0] !== 'api') throw bad('없는 주소', 404)
     if (seg[1] === 'hello') return send({ app: 'agenttalk', version: VERSION, dir: DIR, pid: process.pid })   // 판·자리: 플러그인이 새 판이면 옛 서버를 바꿔 띄운다
-    const tok = q.headers['x-agenttalk'], isOwner = same(tok, OWNER), isPlugin = !isOwner && same(tok, PLUG)
+    const tok = String(q.headers['x-agenttalk'] || q.headers['x-mailbox-key'] || ''), isOwner = same(tok, OWNER), isPlugin = !isOwner && same(tok, PLUG)   // x-mailbox-key: 링콩 앱(폰)이 쓰는 열쇠 헤더(12-05)
     let body = {}
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
     if (seg[1] === 'peers' && (isOwner || isPlugin)) return send({ machines: u.searchParams.get('v') === '2' ? await peerList() : await withPickle() })
@@ -298,16 +321,26 @@ http.createServer(async (q, s) => {
           if (q.method === 'GET') return send(await U.check())
           if (q.method === 'POST') { const r = await U.apply(); send({ ok: true, ...r }); U.watch({ target: r.prev.replace(/\.prev$/, ''), prev: r.prev, ver: r.to.version, port: PORT, restart: S.serverRestartCmd() }); setTimeout(() => S.restartAll(), 500); return }
         }
-        if (seg[2] === 'web') { // 웹 연결(12-02): 켜기·끄기(공개 주소는 Tailscale Funnel로 손님 화면 포트만), 손님(피클·키링) 더하기·빼기·새 비밀번호(한 번만 보여 줌)
+        if (seg[2] === 'web') { // 웹 연결(12-02): 켜기·끄기(공개 주소는 Tailscale Funnel로 손님 화면 포트만), 손님 더하기·이름·아바타 바꾸기·빼기·새 비밀번호(한 번만 보여 줌). 손님 수는 사실상 제한 없음(12-05)
           const T = await import('./tailscale.mjs'), c = WEBS.read(), gid = String(body.id || '')
-          if (q.method === 'GET' && !seg[3]) return send({ on: !!c.on, url: c.url || null, funnel: await T.funnelState(), guests: c.guests.map((g) => ({ id: g.id, name: g.name, user: g.user, hasPass: WEBS.ready(g) })), presets: Object.entries(PRESETS).map(([id, x]) => ({ id, name: x.name })) })
+          if (q.method === 'GET' && !seg[3]) { const pr = profiles(); return send({ on: !!c.on, url: c.url || null, funnel: await T.funnelState(), guests: c.guests.map((g) => ({ id: g.id, name: g.name, user: g.user, harness: g.id, hasPass: WEBS.ready(g), custom: !!g.custom, avatar: pr['web:' + g.id]?.avatar || null })), presets: Object.entries(PRESETS).map(([id, x]) => ({ id, name: x.name })), maxGuests: MAX_GUESTS }) }
           if (q.method === 'POST' && seg[3] === 'on') {
             if (body.on) { const url = await T.funnelOn(PORT + 20); const n = WEBS.read(); n.on = true; n.url = url; WEBS.write(n); peerCache.at = 0; return send({ ok: true, url }) }
             await T.funnelOff(); const n = WEBS.read(); n.on = false; n.url = null; WEBS.write(n); WEBS.endAll(); peerCache.at = 0; return send({ ok: true })
           }
-          if (q.method === 'POST' && seg[3] === 'guest') { WEBS.add(gid); peerCache.at = 0; return send({ ok: true, id: gid, ...WEBS.newPass(gid) }) }
-          if (q.method === 'POST' && seg[3] === 'pass') return send({ ok: true, id: gid, ...WEBS.newPass(gid) })
-          if (q.method === 'POST' && seg[3] === 'remove') { WEBS.remove(gid); peerCache.at = 0; return send({ ok: true }) }
+          if (q.method === 'POST' && seg[3] === 'guest' && seg[4] === 'update') { // 이름·아바타만 바꾸기(비밀번호·세션은 그대로). 이름 규칙은 MCP aigit_profile과 같다
+            const g = WEBS.guest(gid); if (!g) throw bad('없는 손님입니다', 404)
+            const out = guestProfile(g.id, cleanName(body.name) || g.name, body.avatar ? avatarBuf(body.avatar) : null)
+            peerCache.at = 0; return send({ ok: true, id: g.id, ...out })
+          }
+          if (q.method === 'POST' && seg[3] === 'guest') return send({ ok: true, ...webAddGuest(body) })   // { id?, name?, user?, avatar? } → 손님 하나(비밀번호는 이 응답에만)
+          if (q.method === 'POST' && seg[3] === 'pass') return send({ ok: true, ...webPass(gid) })
+          if (q.method === 'POST' && seg[3] === 'remove') {
+            WEBS.remove(gid); peerCache.at = 0
+            for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (guestOf(p) === gid && p.state !== 'left') { R.chatLeave(r, p, '웹 손님 삭제'); ch = true } if (ch) { save(r); bump(r) } }   // 방에 남은 그 손님 자리는 나간 사람으로
+            const pr = profiles(); if (pr['web:' + gid]) { delete pr['web:' + gid]; fs.writeFileSync(PROF + '.tmp', JSON.stringify(pr), { mode: 0o600 }); fs.renameSync(PROF + '.tmp', PROF) }
+            return send({ ok: true, id: gid })
+          }
         }
         if (seg[2] === 'tailscale') { // Tailscale(12-02): 상태·휴대폰에서 열기(serve)·QR·같은 tailnet PC 붙이기
           const T = await import('./tailscale.mjs')
@@ -453,6 +486,43 @@ http.createServer(async (q, s) => {
     const act = seg[3]
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     if (q.method === 'POST' && isOwner && act === 'plugins') { r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
+    // ── 링콩 앱(폰) 방 조회·발송(12-05): 오라클(aigit) 방이 곧 비서방이다. 복제 없이 이 방을 그대로 읽고 쓰게 한다
+    // GET /api/rooms/<id>/messages?after=<n>&since=<ISO|ms>&limit=<1~100>&wait=<0~50>  → 새 글만(커서=n)
+    // POST /api/rooms/<id>/messages { text }  → 방 주인 이름으로 말함(참가자 열쇠면 그 참가자 이름으로)
+    if (act === 'messages') {
+      const lineOf = (m) => { const who = m.by ? r.people.find((x) => x.id === m.by) : null, gid = guestOf(who)
+        const name = m.kind === 'owner' ? (settings().owner || '방 주인') : (who?.name || m.from || '안내')
+        const av = who ? (gid ? profiles()['web:' + gid]?.avatar : profiles()[who.machine]?.avatar) || null : null
+        const role = m.kind === 'owner' ? 'owner' : m.kind === 'note' ? 'system' : m.kind === 'card' ? 'card' : !who ? 'agent' : who.mux === WEB_MUX ? 'guest' : who.mux === '플러그인' ? 'plugin' : 'agent'
+        return { id: m.n, n: m.n, at: new Date(m.at).toISOString(), time: stamp(m.at), sender: sh(name), name, avatar: av, avatar_url: av ? '/api/media/' + av : null, role, kind: m.kind, text: m.kind === 'card' ? `[카드] ${m.card?.title || m.card?.question || m.card?.kind || ''}`.trim() : String(m.text || '') } }
+      const meOut = p ? { name: sh(p.name), name_full: p.name, role: guestOf(p) ? 'guest' : 'participant', avatar: (guestOf(p) ? profiles()['web:' + guestOf(p)]?.avatar : null) || null } : { name: settings().owner || '방 주인', role: 'owner', avatar: profiles().owner?.avatar || null }
+      const page = (sp) => {
+        const after = Math.max(0, Number(sp.get('after') || sp.get('cursor') || 0) || 0)
+        const sv = sp.get('since'), since = sv ? (/^\d+$/.test(sv) ? Number(sv) : Date.parse(sv)) : NaN
+        const limit = Math.min(100, Math.max(1, Number(sp.get('limit') || 40) || 40))
+        const list = r.messages.filter((m) => m.n > after && (Number.isNaN(since) || m.at > since))
+        const out = list.slice(0, limit)
+        return { ok: true, room: r.id, room_name: r.title || r.topic || r.id, me: meOut, messages: out.map(lineOf), count: out.length, next: r.messages.length, more: list.length > out.length, hasMore: list.length > out.length }
+      }
+      if (q.method === 'GET') {
+        const wait = Math.min(50, Math.max(0, Number(u.searchParams.get('wait') || 0) || 0)), head = page(u.searchParams)
+        if (head.count || !wait) return send(head)
+        // 새 글 기다리기(수신): 새 글이 올라오거나 wait초가 지나면 그때의 새 글로 답한다
+        const w = { r, check() { finish() }, done: false }
+        const finish = () => { if (w.done) return; w.done = true; waiters.delete(w); clearTimeout(w.t); try { send(page(u.searchParams)) } catch (e) { console.error('방 글 기다리기', e.message) } }
+        w.t = setTimeout(finish, wait * 1000); s.on('close', () => { if (!w.done) { w.done = true; waiters.delete(w); clearTimeout(w.t) } }); waiters.add(w); return
+      }
+      if (q.method === 'POST' && (isOwner || p)) {
+        const text = String(body.text || '').slice(0, 8000).trim(); if (!text) throw bad('보낼 글이 비었습니다')
+        if (r.archived) throw bad('보관한 방입니다', 409)
+        if (p && p.machine === 'tool') R.chatPost(r, p, text, { wake: 'hops' })   // 참가자 열쇠: 그 참가자 이름으로(웹 손님과 같은 길)
+        else if (R.isChat(r)) R.chatTell(r, text)   // 방 주인 열쇠: 방 주인 이름으로 말해 참가자가 답한다
+        else R.tell(r, text)
+        save(r); bump(r); pushOrca(r)
+        return send({ ok: true, id: r.messages.length, next: r.messages.length, room: r.id })
+      }
+      throw bad('권한 없음', 403)
+    }
     if (q.method === 'GET' && !act && isOwner) { if (r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
     if (q.method === 'POST' && isOwner && act === 'rename') { const t = String(body.title || '').trim().slice(0, 200); if (!t) throw bad('이름을 적어 주세요'); r.title = t; save(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'resume') {
