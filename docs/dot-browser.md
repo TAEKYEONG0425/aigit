@@ -37,6 +37,10 @@ node dot-browser-bridge.mjs status     # 크로미움 경로·프로필·서버 
 ```
 
 - 크로미움이 `google-chrome`·`chromium` 등 다른 이름·경로면 `DOT_BROWSER_CHROME=/usr/bin/chromium`으로 알려 줍니다.
+- **Cloudflare**: 헤드리스 크로미움은 UA에 `HeadlessChrome`이 붙어 `chatgpt.com`이 「Just a moment…」로 먼저 막습니다(12-09 오라클 VM에서 확인).
+  다리는 헤드리스일 때 실제 크롬과 같은 UA(`--user-agent`)로 띄워 이것을 피합니다. 그래도 `cloudflare` 상태가 뜨면 서버에서
+  `Xvfb :99 -screen 0 1280x900x24 & DISPLAY=:99 DOT_BROWSER_HEADED=1 node dot-browser-bridge.mjs login` 처럼 화면 있는 크롬으로 한 번 통과시킨 뒤
+  세션을 프로필에 남기고 헤드리스로 돌리세요.
 - 오라클 기본 계정처럼 **root**로 돌리면 다리가 `--no-sandbox`를 스스로 붙입니다.
 
 ## 2. 최초 로그인 (세 가지 중 하나)
@@ -109,6 +113,7 @@ aigit status                    # Dots (브라우저): 연결됨 · 돌고 있�
 | `DOT_BROWSER_NAME` | `닷` | 방에 뜨는 짧은 이름(`@이름`으로 부름) |
 | `DOT_BROWSER_PROFILE` | `~/.agenttalk/dot-browser` | 크로미움 프로필 자리 |
 | `DOT_BROWSER_CHROME` | 자동 탐색 | 크로미움 실행 파일 |
+| `DOT_BROWSER_UA` | 자동(실제 크롬 UA) | 헤드리스에 쓸 User-Agent. 비우면 크로미움 판 번호로 실제 크롬과 같은 UA를 만든다(Cloudflare 「Just a moment…」 회피) |
 | `DOT_BROWSER_HEADED=1` | 헤드리스 | `run`도 화면 있는 크로미움으로(Xvfb) |
 | `DOT_BROWSER_REPLY_MS` | `240000` | 한 차례 답을 기다리는 최대 시간 |
 | `DOT_BROWSER_SEND_MS` | `120000` | 「일하는 중」을 먼저 올리는 때 |
