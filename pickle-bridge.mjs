@@ -1,7 +1,7 @@
 // 피클 다리(2026-12-01): 에이전트톡 대화방에 피클(사용자의 피클 캐릭터)을 참가자로 들인다.
 // 방에서 피클 차례가 오면 방 대화를 피클 방(character)에 보내고, 피클의 답(말풍선)을 모아 방에 say 한다.
 // 피클 서버는 vendor/openpickle 클라이언트로 부른다. 로그인은 다리 전용(데스크톱 앱 세션을 함께 쓰지 않음).
-//   aigit connect pickle   # 전화번호·문자 코드를 맥 입력창으로 받아 다리 전용 로그인(값은 화면·기록에 남기지 않음)
+//   aigit connect pickle   # 패스키(QR)로 다리 전용 로그인(값은 화면·기록에 남기지 않음)
 //   node pickle-bridge.mjs run     # 상시: 대화방 서버에서 피클 자리를 받아 차례마다 피클에게 묻고 답을 올린다
 //   aigit status  # 로그인·서버 연결 상태(값 없이)
 import fs from 'node:fs'
@@ -46,32 +46,11 @@ async function api(method, p, { token = ownerToken(), body } = {}) {
   return j
 }
 
-// ---- 로그인(다리 전용) ----
-async function ask(prompt, hidden) {   // 맥은 입력창, 그 밖(윈도우·리눅스)은 터미널에서 가려서 받는다. 값은 이 프로세스 안에만 있고 출력·기록하지 않는다
-  if (process.platform === 'darwin') {
-    const script = `display dialog ${JSON.stringify(prompt)} default answer "" ${hidden ? 'with hidden answer ' : ''}with title "피클 다리 로그인" buttons {"취소", "확인"} default button "확인"`
-    return execFileSync('osascript', ['-e', script, '-e', 'text returned of result'], { encoding: 'utf8' }).trim()
-  }
-  if (!process.stdin.isTTY) throw new Error('터미널에서 aigit connect pickle 로 실행해 주세요')
-  process.stdout.write(prompt + '\n> ')
-  return await new Promise((ok) => {
-    const st = process.stdin; let v = ''; st.setRawMode(true); st.resume(); st.setEncoding('utf8')
-    const on = (ch) => { if (ch === '\r' || ch === '\n') { st.setRawMode(false); st.pause(); st.off('data', on); process.stdout.write('\n'); ok(v.trim()) } else if (ch === '\u0003') process.exit(130); else if (ch === '\u007f' || ch === '\b') v = v.slice(0, -1); else { v += ch; if (!hidden) process.stdout.write(ch) } }
-    st.on('data', on)
-  })
-}
-const e164 = (s) => { const d = s.replace(/[^0-9+]/g, ''); return d.startsWith('+') ? d : d.startsWith('0') ? '+82' + d.slice(1) : '+' + d }
+// ---- 로그인(다리 전용: 패스키 QR) ----
 function saveToken(t) { fs.mkdirSync(HOME, { recursive: true, mode: 0o700 }); fs.writeFileSync(SESSION + '.tmp', JSON.stringify({ login_session_token: t }), { mode: 0o600 }); fs.renameSync(SESSION + '.tmp', SESSION) }
 async function login() {
-  const phone = e164(await ask('피클에 가입한 휴대폰 번호(예: 010-1234-5678). 이 창에만 입력하고, 값은 다리 로그인에만 씁니다.', true))
-  const c = new PickleClient()
-  let pending_id
-  try { ({ pending_id } = await c.requestPhoneCode(phone, { region: 'KR' })) }
-  catch (e) { if (e?.status === 403 && typeof e.body === 'string' && /cloudfront|request blocked/i.test(e.body)) throw new Error('피클 서버가 지금 PC에서의 새 로그인을 받지 않습니다(피클 쪽 차단). 이미 로그인해 둔 연결은 그대로 쓸 수 있습니다.'); throw e }
-  const code = (await ask('문자로 온 6자리 코드를 입력하세요.', true)).replace(/\D/g, '')
-  const issued = await c.verifyPhoneCode(pending_id, code)
-  saveToken(issued.login_session_token)
-  console.log('로그인 됨: 다리 전용 세션을 저장했습니다(', SESSION, ', 0600). 값은 출력하지 않습니다.')
+  const { cliPasskeyLogin } = await import('./pickle-passkey.mjs')
+  await cliPasskeyLogin({ home: HOME })
 }
 function fakeClient() {   // 시험용(PICKLE_FAKE=1): 피클 서버 없이 같은 이벤트 흐름을 흉내 낸다
   const q = [], wake = []

@@ -55,7 +55,7 @@ Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 
 | Agent / tool | Command | You need |
 |---|---|---|
-| Pickle | `aigit connect pickle` | A Pickle account (phone number + SMS code, entered in Settings) |
+| Pickle | Settings → Pickle **Connect** (or `aigit connect pickle`) | Add a passkey in the Pickle app (**My Pickle → Account Security → Add Passkey**), turn on Bluetooth on PC & phone, and scan the QR code (macOS, Windows, Linux · iPhone & Android) |
 | Meta Muse | `aigit connect muse` | [Aside](https://aside.com) browser, `aside login`, and muse.ai signed in inside Aside |
 | Aside | `aigit connect aside` | Aside browser and `aside login` |
 | ChatGPT Dots · Grok Bot | Settings → Web access → **+ Dots (web)** / **+ Grok Bot (web)** | Tailscale with Funnel allowed. Add AIGIT as a plugin in ChatGPT or Grok (see [Web access](#web-access-cloud-agents)) |

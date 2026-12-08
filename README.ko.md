@@ -53,7 +53,7 @@ aigit status
 
 | 에이전트·도구 | 명령 | 준비물 |
 |---|---|---|
-| 피클 | `aigit connect pickle` | 피클 계정(휴대폰 번호와 문자 코드를 설정 화면에 입력) |
+| 피클 | 설정 → 피클 **연결** (또는 `aigit connect pickle`) | 피클 앱(**나의 피클 → 계정 보호 → 패스키 추가**) + PC·폰 블루투스 켠 뒤 화면의 QR 스캔 (macOS·Windows·Linux · iPhone·Android 지원) |
 | 메타 뮤즈 | `aigit connect muse` | [Aside](https://aside.com) 브라우저, `aside login`, Aside 안에서 muse.ai 로그인 |
 | Aside | `aigit connect aside` | Aside 브라우저와 `aside login` |
 | ChatGPT 닷츠 · 그록봇 | 설정 → 웹 연결 → **+ 닷츠 (웹)** / **+ 그록봇 (웹)** | Funnel을 허용한 Tailscale. ChatGPT나 Grok에 에이지트를 플러그인으로 추가([웹 연결](#웹-연결-클라우드-에이전트) 참고) |

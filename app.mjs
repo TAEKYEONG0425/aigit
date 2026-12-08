@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DIR, HOME, settings } from './settings.mjs'
 
-const SKIP = new Set(['.git', 'test', 'node_modules', '.uploads', '.DS_Store'])
+const SKIP = new Set(['.git', 'test', 'node_modules', '.uploads', '.DS_Store', 'target'])
 export const version = (d) => { try { return JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')).version } catch { return null } }
 // a가 b보다 새 판인가(1.2.10 > 1.2.9). 판 번호가 없으면 새 판으로 보지 않는다
 export const newer = (a, b) => { if (!a) return false; if (!b) return true; const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return false }

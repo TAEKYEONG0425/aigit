@@ -11,7 +11,7 @@ import { appDir, version, newer } from './app.mjs'
 import { settings, HOME } from './settings.mjs'
 
 export const REPO = 'beyondworks/aigit'
-const SKIP = new Set(['.git', 'test', 'node_modules', '.uploads', '.DS_Store'])
+const SKIP = new Set(['.git', 'test', 'node_modules', '.uploads', '.DS_Store', 'target'])
 const stampOf = (d) => { try { return fs.readFileSync(path.join(d, '.aigit-commit'), 'utf8').trim() } catch { return null } }
 // 오래 걸리는 명령은 서버를 멈추지 않게 따로 돌린다(검수 낮음: spawnSync가 서버 전체를 멈춤)
 const run = (cmd, args, ms = 120000) => new Promise((ok) => { let c; try { c = spawn(cmd, args, { windowsHide: true, shell: process.platform === 'win32' && !/\.exe$/i.test(cmd) }) } catch (e) { return ok({ status: -1, error: e }) } let err = ''; const t = setTimeout(() => { try { c.kill() } catch {} ok({ status: -1, stderr: err + ' 시간 초과' }) }, ms); c.stderr?.on('data', (d) => (err += d)); c.stdout?.on('data', () => {}); c.on('error', (e) => { clearTimeout(t); ok({ status: -1, error: e }) }); c.on('close', (status) => { clearTimeout(t); ok({ status, stderr: err }) }) })

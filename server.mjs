@@ -13,6 +13,7 @@ import { localPeers } from './peers.mjs'
 import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
+import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -181,7 +182,7 @@ const MUSE = 'muse'; let museSeen = 0
 const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: !museSeen && !profiles().muse ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
 // 어사이드: Aside 브라우저의 대화(세션)마다 참가자 하나. 어사이드 다리(aside-bridge.mjs)가 세션 목록을 올리고 aside mcp의 exec로 이어서 말한다
 const ASIDE = 'aside'; let asideSeen = 0, asideList = []
-let pickleLogin = null, dotsPending = null   // 설정 패널의 피클 로그인 진행(문자). 값은 메모리에만
+let dotsPending = null   // 설정 패널의 닷츠 연결 진행. 값은 메모리에만
 const asideMachine = () => ({ id: ASIDE, label: '어사이드', error: null, sessions: Date.now() - asideSeen < 60000 ? [{ id: 'new', title: '새 대화' }, ...asideList].map((x) => ({ name: 'Aside - ' + x.title, sessionId: x.id, status: x.status === 'running' ? 'working' : 'idle', program: true })) : [] })
 // ChatGPT 닷츠(12-02): 닷츠는 바깥 프로그램용 API가 없어서, 사용자의 슬랙 DM으로 닷과 주고받는다(닷츠 다리 dots-bridge.mjs). 연결 정보 ~/.agenttalk/dots.json(0600)
 const DOTS = 'dots'; let dotsSeen = 0
@@ -259,10 +260,6 @@ setInterval(() => { try {
 } catch (e) { console.error('점검', e.message) } }, 2000)
 let TSH = { at: 0, host: null }   // Tailscale serve 주소(파일을 1초마다만 읽는다)
 const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h = JSON.parse(fs.readFileSync(path.join(HOME, 'tailscale.json'), 'utf8')).host || null } catch {} TSH = { at: Date.now(), host: h } } return TSH.host || '\u0000' }
-// 피클 서버 앞단(CloudFront)이 문자 받기 요청을 막을 때(12-02 확인: 설명 없는 403 HTML). 피클 앱 1.1.22에는 reCAPTCHA Enterprise(봇 검사)가 들어 있어 앱 밖 요청은 통과하지 못한다. 흉내 내지 않고(우회 금지) 알아듣게 안내만 한다
-// 카카오 로그인은 넣었다가 뺐다(12-02 실사용 시험): 돌아오는 주소가 피클 앱 전용(kakao…://oauth)이라 PC에서는 피클 앱이 코드를 가져가고, 피클은 이미 가입된 전화번호의 카카오 가입을 받지 않는다
-const pickleBlocked = (e) => e?.status === 403 && typeof e.body === 'string' && /cloudfront|request blocked/i.test(e.body)
-const PICKLE_BLOCKED = '피클이 PC에서의 새 로그인을 막고 있습니다(피클 앱 1.1.22부터 문자 보내기에 앱 안 보안 검사가 붙음). 이미 로그인해 둔 연결은 그대로 쓸 수 있습니다. 새 로그인은 피클이 PC 로그인을 열어 줄 때까지 할 수 없습니다.'
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
@@ -334,21 +331,16 @@ http.createServer(async (q, s) => {
           const f = path.join(HOME, 'dots.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ token: dotsPending.token, channel, name: String(body.name || 'Dot').slice(0, 40) }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); dotsPending = null
           return send({ ok: true, msg: await S.connect('dots', { inServer: true }) })
         }
-        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'code') { // 피클 로그인 1: 휴대폰 번호로 문자 받기(번호·코드는 기록에 남기지 않음)
-          const { PickleClient } = await import('./vendor/openpickle/src/index.ts')
-          const d = String(body.phone || '').replace(/[^0-9+]/g, ''); if (d.length < 8) throw bad('휴대폰 번호를 확인해 주세요')
-          const phone = d.startsWith('+') ? d : d.startsWith('0') ? '+82' + d.slice(1) : '+' + d
-          const r = await new PickleClient().requestPhoneCode(phone, { region: 'KR' }); pickleLogin = { id: r.pending_id, at: Date.now() }
-          return send({ ok: true })
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'passkey' && seg[4] === 'start') { // 피클 패스키 QR 로그인 시작
+          return send(startPasskeyLogin({ home: HOME, onDone: () => S.connect('pickle', { inServer: true }) }))
         }
-        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'verify') { // 피클 로그인 2: 문자 코드 확인 → 다리 전용 세션 저장 → 연결
-          if (!pickleLogin || Date.now() - pickleLogin.at > 10 * 60e3) throw bad('문자를 다시 받아 주세요')
-          const { PickleClient } = await import('./vendor/openpickle/src/index.ts')
-          const t = await new PickleClient().verifyPhoneCode(pickleLogin.id, String(body.code || '').replace(/\D/g, '')); pickleLogin = null
-          const f = path.join(HOME, 'pickle-session.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ login_session_token: t.login_session_token }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
-          return send({ ok: true, msg: await S.connect('pickle', { inServer: true }) })
+        if (q.method === 'GET' && seg[2] === 'pickle' && seg[3] === 'passkey' && seg[4] === 'status') { // 피클 패스키 QR 로그인 상태
+          return send(passkeyStatus())
         }
-      } catch (e) { if (e.c) throw e; if (pickleBlocked(e)) throw Object.assign(bad(PICKLE_BLOCKED, 503), { code: 'pickle_blocked' }); throw bad(String(e.message || e).slice(0, 400)) }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'passkey' && seg[4] === 'cancel') { // 피클 패스키 QR 로그인 취소
+          return send(cancelPasskeyLogin())
+        }
+      } catch (e) { if (e.c) throw e; throw bad(String(e.message || e).slice(0, 400)) }
       throw bad('없는 설정 주소', 404)
     }
     if (seg[1] === DOTS && isOwner) { // 닷츠 다리: 맡을 자리
@@ -548,4 +540,4 @@ http.createServer(async (q, s) => {
 }).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); WG = startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인', guestProfile, hasProfile: (gid) => !!profiles()['web:' + gid] })
   if (CFG.office?.enabled !== false && !process.env.AGENTTALK_NO_OFFICE) office = startOfficeSync({ cfg: CFG.office || {}, rooms: () => [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt), peers: () => Promise.all(machines.map(peersOf)), desk: () => desks.size > 0 || Date.now() - deskSeen < 35000,
     exec: async (p, body) => { const x = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'x-agenttalk': OWNER, 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || `HTTP ${x.status}`); return j } }) })
-for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { office?.stop(); for (const c of tunnels.values()) c.kill(); process.exit(0) })
+for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { cancelPasskeyLogin(); office?.stop(); for (const c of tunnels.values()) c.kill(); process.exit(0) })
