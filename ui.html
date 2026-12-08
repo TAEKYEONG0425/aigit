@@ -1,4 +1,4 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>에이지트</title>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>노르</title>
 <style>
 :root{color-scheme:light dark;--bg:#f4f6f7;--panel:#fbfcfc;--ink:#14181f;--sub:#626b78;--line:#e3e7ea;--soft:#edf1f2;--accent:#0d8f73;--mint:#dcf6ee;--btn:#030213;--btnink:#f7fafa;--err:#b23a3a}
 @media(prefers-color-scheme:dark){:root{--bg:#15181c;--panel:#1b1f24;--ink:#e8ebee;--sub:#98a2ae;--line:#2b3138;--soft:#252a31;--accent:#3fd3b0;--mint:#17372f;--btn:#e8ebee;--btnink:#15181c;--err:#ef8b8b}}
@@ -47,7 +47,7 @@ dialog{border:0;border-radius:24px;padding:0;width:min(560px,calc(100vw - 32px))
 .back{display:none}
 @media(max-width:680px){.app{grid-template-columns:minmax(0,1fr)}main{display:none}.inroom .left{display:none}.inroom main{display:grid}.back{display:grid;margin-left:-8px}header{padding:12px 16px;flex-wrap:wrap}header>div{flex:1 1 calc(100% - 52px);max-width:calc(100% - 44px)}header .ghost{flex:1}.log{padding:8px 16px 20px}form.say{width:calc(100% - 32px);margin-bottom:16px}}
 </style></head><body><div class="app" id="app">
-<aside class="left"><div class="top"><h1>에이전트톡</h1><button class="icon" id="add" aria-label="회의 소집" title="회의 소집"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div><div id="rooms"></div><small id="desk"></small></aside>
+<aside class="left"><div class="top"><h1>노르</h1><button class="icon" id="add" aria-label="회의 소집" title="회의 소집"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div><div id="rooms"></div><small id="desk"></small></aside>
 <main><header id="head" hidden><button class="icon back" id="back" aria-label="목록"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div><h1 id="topic"></h1><small id="stat"></small></div><button class="ghost" id="begin">지금 시작</button><button class="ghost" id="resume" hidden>이어서 진행</button><button class="ghost" id="close">정리하고 끝내기</button><button class="ghost" id="end">바로 끝내기</button></header>
 <div class="log" id="log"><div class="empty"><svg viewBox="0 0 24 24" style="width:40px;height:40px"><path d="M4 5h11v8H9l-3 3v-3H4zM18 9h2v8h-2v3l-3-3h-4"/></svg><button class="prime" id="add2">회의 소집</button></div></div>
 <form class="say" id="say" hidden><textarea rows="1" id="text" aria-label="메시지" placeholder="의견을 쓰면 바로 반영됩니다 · @이름으로 지목"></textarea><button class="prime">보내기</button></form></main>

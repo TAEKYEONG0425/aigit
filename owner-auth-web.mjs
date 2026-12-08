@@ -38,7 +38,7 @@ const page = (title, body, script = '') => `<!doctype html><html lang="ko"><head
 
 export function loginPage({ host, origin, err, next = '/', hasPass = true, secure = true }) {
   const notice = !hasPass
-    ? `<div class="warn">아직 방 주인 비밀번호를 정하지 않았습니다. 이 대화방이 도는 컴퓨터에서 에이지트 화면 → 설정 → 「방 주인 로그인」에서 먼저 정해 주세요. 그전에는 비밀번호·QR 로그인을 쓸 수 없습니다(${esc(host)} 안에서 열면 그대로 쓸 수 있습니다).</div>`
+    ? `<div class="warn">아직 방 주인 비밀번호를 정하지 않았습니다. 이 대화방이 도는 컴퓨터에서 노르 화면 → 설정 → 「방 주인 로그인」에서 먼저 정해 주세요. 그전에는 비밀번호·QR 로그인을 쓸 수 없습니다(${esc(host)} 안에서 열면 그대로 쓸 수 있습니다).</div>`
     : ''
   const insecure = !secure ? `<div class="warn">지금 주소가 HTTPS가 아닙니다. https:// 주소로 열어야 비밀번호와 로그인 쿠키가 안전하게 오갑니다.</div>` : ''
   const script = hasPass ? `
@@ -57,8 +57,8 @@ async function poll(){if(!cur)return;
     if(j.state==='expired'||j.state==='used'||j.state==='unknown'){stop();box.replaceChildren(txt('QR이 만료되었습니다. 새 QR을 만들어 주세요.'));btn.hidden=false;cur=null}}
   catch(e){}}
 btn.onclick=make;make();` : ''
-  return page('AIGIT 로그인', `
-<h1>AIGIT</h1><div class="mut">${esc(host)} · 에이지트 대화방</div>
+  return page('NORR 로그인', `
+<h1>NORR</h1><div class="mut">${esc(host)} · 노르 대화방</div>
 ${notice}${insecure}
 ${err ? `<div class="bad">${esc(err)}</div>` : ''}
 ${hasPass ? `<section><h2>휴대폰·다른 컴퓨터의 QR로 로그인</h2>
@@ -70,14 +70,14 @@ ${hasPass ? `<section><h2>휴대폰·다른 컴퓨터의 QR로 로그인</h2>
 <label for="pass">방 주인 비밀번호</label><input id="pass" name="pass" type="password" autocomplete="current-password" required>
 <button type="submit">로그인</button></form>
 <p class="mut" style="margin-top:12px">방 주인 열쇠(48자)를 알고 있으면 비밀번호 자리에 그대로 넣어도 됩니다. Tailscale·SSH로 이 컴퓨터에 직접 붙었을 때는 지금처럼 열쇠 링크(?k=)를 쓰면 됩니다.</p></section>
-<p class="mut">이 화면은 이 컴퓨터의 에이지트(AIGIT) 대화방입니다. 방 주인이 아닌 사람은 들어올 수 없습니다.</p>`, script)
+<p class="mut">이 화면은 이 컴퓨터의 노르(NORR) 대화방입니다. 방 주인이 아닌 사람은 들어올 수 없습니다.</p>`, script)
 }
 
 export function approvePage({ id, secret, host, info, needPass, err, action = '/login/approve' }) {
   const facts = info ? `<div class="facts">요청한 기기: <b>${esc(String(info.ua || '').slice(0, 90) || '알 수 없음')}</b><br>주소: <b>${esc(info.ip || '알 수 없음')}</b><br>시각: <b>${esc(kst(info.at || Date.now()))}</b></div>` : ''
   const pass = needPass ? `<label for="pass">방 주인 비밀번호</label><input id="pass" name="pass" type="password" autocomplete="current-password" required>` : ''
-  return page('AIGIT 로그인 승인', `
-<h1>로그인 승인</h1><div class="mut">${esc(host)} · 에이지트 대화방</div>
+  return page('NORR 로그인 승인', `
+<h1>로그인 승인</h1><div class="mut">${esc(host)} · 노르 대화방</div>
 ${err ? `<div class="bad">${esc(err)}</div>` : ''}
 <section><h2>다른 컴퓨터가 로그인하려 합니다</h2>
 <p class="mut">아래 기기가 방 주인으로 들어오려고 합니다. 방 주인이 맞을 때만 승인해 주세요.</p>
@@ -90,7 +90,7 @@ ${pass}
 }
 
 export function donePage({ ok, host, msg }) {
-  return page('AIGIT 로그인', `<h1>${ok ? '승인했습니다' : '승인하지 않았습니다'}</h1><div class="mut">${esc(host)} · 에이지트 대화방</div>
+  return page('NORR 로그인', `<h1>${ok ? '승인했습니다' : '승인하지 않았습니다'}</h1><div class="mut">${esc(host)} · 노르 대화방</div>
 <section><p>${esc(msg)}</p></section>`)
 }
 
@@ -105,7 +105,7 @@ export async function authRoutes({ q, s, u, seg, OA, isOwner, session, origin, h
   const readJson = async () => { const t = await readRaw(40000); try { return JSON.parse(t || '{}') } catch { throw Object.assign(new Error('잘못된 요청'), { c: 400 }) } }
   const ip = ipOf(q), ua = String(q.headers['user-agent'] || '')
   const safeNext = (n) => { const t = String(n || '/'); return /^\/(?!\/)[^\s\\]*$/.test(t) ? t : '/' }
-  const pageArgs = { host: host || 'AIGIT', origin, secure, ownerName }
+  const pageArgs = { host: host || 'NORR', origin, secure, ownerName }
 
   // ── 화면 ────────────────────────────────────────────────
   if (q.method === 'GET' && seg[0] === 'login' && !seg[1]) {
