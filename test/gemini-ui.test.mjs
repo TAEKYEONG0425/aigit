@@ -1,6 +1,7 @@
 // 설정 화면의 Gemini API(12-09) 시험: ui-chat.html의 <script>를 작은 DOM 스텁 위에서 실제로 돌려
 //  ①문법·실행 오류 없이 뜨는지 ②키 필요·연결됨(돌고 있음)·키만 있음 상태가 그려지는지
 //  ③키 저장·연결 해제·키 삭제가 규격의 경로·본문(/api/setup/gemini/key|disconnect|forget)으로 나가는지
+//  ③-1 키가 있을 때 키를 비우면 POST /api/setup/gemini/model로 모델만 바꾸는지, 첫 키 저장에는 model을 빼는지(12-09 보완)
 //  ④화면 어디에도 키 원문이 남지 않고 keyHint(끝 4자)만 보이는지 ⑤초대 목록에 Gemini가 기존 참가자와 같게 뜨는지
 //  ⑥좁은 화면(390px)에서 줄이 쌓이도록 한 CSS 규칙이 있는지.
 // 실제 서버·실제 Gemini에는 붙지 않는다(fetch는 가짜).
@@ -103,7 +104,7 @@ function setupPayload(s) {
   return {
     server: { up: true, autostart: true, dir: '/tmp/aigit', version: '0.6.5' },
     pickles: [],
-    gemini: { keySet: s.keySet, keyHint: s.keySet ? s.keyHint : null, model: s.model, connected: s.connected, running: s.running },
+    gemini: { keySet: s.keySet, keyHint: s.keySet ? s.keyHint : null, model: s.model, models: s.models || [], connected: s.connected, running: s.running },
     agents: {
       pickle: row('피클'), muse: row('뮤즈'), aside: row('Aside'), dots: row('Dots', { need: 'token' }), dotbrowser: row('Dots (브라우저)'),
       gemini_api: { label: 'Gemini API', connected: s.connected, running: s.running, ready: s.keySet, need: s.keySet ? null : 'key', why: s.keySet ? null : 'Gemini API 키를 넣어 주세요(Google AI Studio에서 발급).' },
@@ -112,7 +113,7 @@ function setupPayload(s) {
   }
 }
 function boot() {
-  const state = { keySet: false, keyHint: null, model: 'gemini-2.5-flash', connected: false, running: false, replies: {} }
+  const state = { keySet: false, keyHint: null, model: 'gemini-2.5-flash', models: [], connected: false, running: false, replies: {} }
   const calls = []
   const base = {
     'rooms': () => ({ desk: false, profiles: {}, rooms: [] }),
@@ -127,6 +128,7 @@ function boot() {
     'setup/gemini/disconnect': () => { state.connected = false; state.running = false; return { ok: true, keySet: state.keySet, connected: false, running: false } },
     'setup/gemini/forget': () => { state.keySet = false; state.keyHint = null; state.connected = false; state.running = false; return { ok: true, keySet: false, connected: false, running: false } },
     'setup/gemini/key': () => ({ ok: true, keySet: true, keyHint: '…4f2c', model: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-pro'], autostart: true, note: '' }),
+    'setup/gemini/model': (b) => { state.model = b.model; return { ok: true, keySet: true, keyHint: '…4f2c', model: b.model, models: state.models.length ? state.models : ['gemini-2.5-flash', 'gemini-2.5-pro'], connected: state.connected, running: state.running } },   // 모델만 바꾸기(키 입력 없이)
   }
   const fetchStub = async (url, opt = {}) => {
     const u = String(url)
@@ -194,7 +196,7 @@ test('설정 화면: 빈 키는 서버로 보내지 않고 안내만 한다', as
   assert.match(app.text(), /API 키를 넣어 주세요/)
 })
 
-test('설정 화면: 키 저장은 규격대로 {key, model}을 보내고, 실패하면 서버 문장을 그대로 보여 준다', async () => {
+test('설정 화면: 첫 키 저장은 키만 보내고(모델을 고르지 않았으면 model을 생략), 실패하면 서버 문장을 그대로 보여 준다', async () => {
   const app = boot()
   await openPanel(app)
   app.state.replies['setup/gemini/key'] = () => ({ __status: 400, data: { error: 'API 키가 유효하지 않습니다. Google AI Studio에서 발급한 키인지 확인해 주세요.' } })
@@ -206,7 +208,7 @@ test('설정 화면: 키 저장은 규격대로 {key, model}을 보내고, 실�
   assert.ok(call, '키 저장 요청이 나가야 한다')
   assert.equal(call.method, 'POST')
   assert.equal(call.body.key, KEY)
-  assert.equal(call.body.model, 'gemini-2.5-flash', '고른 모델을 함께 보낸다')
+  assert.ok(!('model' in call.body), '모델을 고르지 않았으면 본문에서 model을 생략한다(서버가 쓸 수 있는 첫 모델을 고른다)')   // 모델 목록을 모르는 첫 저장이 models.includes 400에 걸리지 않게
   const t = app.text()
   assert.match(t, /API 키가 유효하지 않습니다/)
   assert.ok(!t.includes(KEY), '실패해도 화면 글자에 키 원문이 남지 않는다')
@@ -236,7 +238,72 @@ test('설정 화면: 키를 저장하면 keyHint(끝 4자)만 보이고 입력�
   const sel = app.gem().querySelector('select')
   assert.deepEqual([...sel.children].map((o) => o.value), ['gemini-2.5-flash', 'gemini-2.5-pro'], '키로 확인한 모델 목록을 보여 준다')
   assert.equal(sel.value, 'gemini-2.5-pro', '저장한 모델이 골라져 있다')
-  assert.match(app.gem().textContent, /모델을 바꾸려면 키를 한 번 더/, '모델만 따로 못 바꾸는 것을 안내한다')
+  assert.match(app.gem().textContent, /키를 비우고 「저장」을 누르면/, '모델만 바꿀 수 있는 길을 안내한다')
+})
+
+test('설정 화면: 키가 있을 때 키를 비우고 저장하면 POST setup/gemini/model로 모델만 바꾼다(키를 다시 넣지 않는다)', async () => {
+  const app = boot()
+  app.state.keySet = true; app.state.keyHint = '…4f2c'; app.state.connected = true; app.state.running = true
+  app.state.models = ['gemini-2.5-flash', 'gemini-2.5-pro']
+  await openPanel(app)
+  await app.btn('키·모델').onclick()
+  await settle()
+  const before = app.calls.length
+  const sel = app.gem().querySelector('select')
+  assert.match(app.gem().querySelector('input').placeholder, /새 키로 바꿀 때만/, '키가 있을 때는 키 입력이 선택임을 알려 준다')
+  sel.value = 'gemini-2.5-pro'; sel.onchange()   // 사용자가 모델을 고른다
+  await app.btn('저장').onclick()
+  await settle()
+  const call = app.calls.filter((c) => c.path === 'setup/gemini/model').pop()
+  assert.ok(call, '모델만 바꾸는 경로로 나가야 한다')
+  assert.equal(call.method, 'POST')
+  assert.deepEqual(call.body, { model: 'gemini-2.5-pro' }, '본문에는 model만 있다(키를 다시 보내지 않는다)')
+  assert.equal(app.calls.filter((c) => c.path === 'setup/gemini/key').length, 0, '키 저장 경로로는 나가지 않는다')
+  assert.ok(app.calls.length > before)
+  const t = app.text()
+  assert.match(t, /모델을 바꿨습니다/, '바꿨다는 안내를 보여 준다')
+  assert.match(t, /gemini-2\.5-pro/, '바꾼 모델이 줄에 보인다')
+  assert.ok(!t.includes(KEY), '화면에 키 원문은 없다')
+})
+
+test('설정 화면: 키가 있어도 새 키를 넣으면 키 저장 경로로 가고, 그때는 고른 모델을 함께 보낸다', async () => {
+  const app = boot()
+  app.state.keySet = true; app.state.keyHint = '…4f2c'; app.state.connected = true; app.state.running = true
+  app.state.models = ['gemini-2.5-flash', 'gemini-2.5-pro']
+  await openPanel(app)
+  await app.btn('키·모델').onclick()
+  await settle()
+  const sel = app.gem().querySelector('select')
+  sel.value = 'gemini-2.5-pro'; sel.onchange()
+  app.gem().querySelector('input').value = KEY
+  await app.btn('저장').onclick()
+  await settle()
+  const call = app.calls.filter((c) => c.path === 'setup/gemini/key').pop()
+  assert.ok(call, '키를 넣었으면 키 저장 경로로 간다')
+  assert.equal(call.body.key, KEY)
+  assert.equal(call.body.model, 'gemini-2.5-pro', '사용자가 고른 모델은 함께 보낸다')
+  assert.equal(app.calls.filter((c) => c.path === 'setup/gemini/model').length, 0, '모델만 바꾸는 경로로는 나가지 않는다')
+})
+
+test('설정 화면: GET setup의 gemini.models로 폼을 열기 전부터 모델 목록을 채운다', async () => {
+  const app = boot()
+  app.state.keySet = true; app.state.keyHint = '…4f2c'; app.state.model = 'gemini-2.5-pro'
+  app.state.models = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite']
+  await openPanel(app)
+  assert.equal(app.calls.filter((c) => c.path === 'setup/gemini' || c.path === 'setup/gemini/key').length, 0, '목록은 setup 응답에서 온다(따로 부르지 않는다)')
+  await app.btn('키·모델').onclick()
+  await settle()
+  const sel = app.gem().querySelector('select')
+  assert.deepEqual([...sel.children].map((o) => o.value), ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'], '서버가 준 목록을 그대로 보여 준다')
+  assert.equal(sel.value, 'gemini-2.5-pro', '지금 쓰는 모델이 골라져 있다')
+})
+
+test('설정 화면: 키가 없어도 서버가 준 목록이 있으면 첫 화면 폼에 모델 후보가 뜬다', async () => {
+  const app = boot()
+  app.state.keySet = false; app.state.models = ['gemini-2.5-flash', 'gemini-2.5-pro']   // 키를 지웠어도 확인했던 목록은 남아 있다
+  await openPanel(app)
+  const sel = app.gem().querySelector('select')
+  assert.deepEqual([...sel.children].map((o) => o.value), ['gemini-2.5-flash', 'gemini-2.5-pro'])
 })
 
 test('설정 화면: 연결 해제(키 유지)와 키 삭제가 각각의 경로로 나가고 상태가 바뀐다', async () => {
