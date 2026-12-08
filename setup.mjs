@@ -80,6 +80,18 @@ const startupDir = () => path.join(process.env.APPDATA || path.join(os.homedir()
 const vbsPath = (k) => path.join(startupDir(), `${label(k)}.vbs`)
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const sd = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`   // systemd 값(검수 낮음 2)
+// ---- 윈도우 시작 스크립트(VBScript) ----
+// VBScript 문자열 안의 큰따옴표는 두 개로 적는다. 인자를 직접 이어 붙이면 「Expected end of statement」(800A0401)가
+// 되기 쉬우므로, 명령줄(인자마다 큰따옴표)과 VBS 리터럴을 함수 하나로 만들고 회귀 테스트로 지킨다(12-09).
+const vbsStr = (s) => `"${String(s).replace(/"/g, '""')}"`                    // VBS 문자열 리터럴(안쪽 " 는 두 개로)
+const winCmd = (argv) => argv.map((a) => `"${String(a).replace(/"/g, '\\"')}"`).join(' ')   // CreateProcess에 넘길 명령줄(인자마다 큰따옴표)
+export function winStartupScript(argv, { dir = DIR, env = extraEnv() } = {}) {
+  const set = Object.entries(env).map(([n, v]) => `sh.Environment("Process")("${n}") = ${vbsStr(v)}\r\n`).join('')
+  return `Set sh = CreateObject("WScript.Shell")\r\n${set}sh.CurrentDirectory = ${vbsStr(dir)}\r\nsh.Run ${vbsStr(winCmd(argv))}, 0, False\r\n`
+}
+const C_WIN = 'C:\Windows'
+// wscript는 PATH가 좁은 곳(서버를 다른 실행기에서 띄울 때)에서도 찾게 절대 경로로(윈도우가 아니면 그대로 'wscript')
+const WSCRIPT = () => { try { const w = path.join(process.env.SystemRoot || C_WIN, 'System32', 'wscript.exe'); return fs.existsSync(w) ? w : 'wscript' } catch { return 'wscript' } }
 function install(k) {
   const s = need(k), argv = [NODE, path.join(DIR, s.file), ...s.args], log = path.join(HOME, `${fileBase(k)}.out`)
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
@@ -106,10 +118,11 @@ function install(k) {
     if (r.status !== 0) throw new Error(`${s.label} 자동 실행 등록 실패: ${(r.stderr || '').trim()}`)
   } else if (WIN) {   // 검수 중간 3: 작업 스케줄러(관리자 권한·콘솔 창) 대신 시작프로그램 폴더의 숨은 실행
     fs.mkdirSync(startupDir(), { recursive: true })
-    const q = (a) => `""${a}""`, env = Object.entries(extraEnv()).map(([n, v]) => `sh.Environment("Process")("${n}") = "${v.replace(/"/g, '""')}"\r\n`).join('')
-    fs.writeFileSync(vbsPath(k), `Set sh = CreateObject("WScript.Shell")\r\n${env}sh.CurrentDirectory = "${DIR.replace(/"/g, '""')}"\r\nsh.Run "${argv.map(q).join(' ')}", 0, False\r\n`)
+    fs.writeFileSync(vbsPath(k), winStartupScript(argv))
     remove(k, { keepFile: true })
-    spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true })
+    const r = spawnSync(WSCRIPT(), [vbsPath(k)], { stdio: 'ignore', windowsHide: true })
+    if (r.error || r.status !== 0) return false   // 스크립트를 실행하지 못했다(정책·백신·PATH). 부르는 쪽이 직접 띄운다
+    return true
   } else {
     const p = unitPath(k); fs.mkdirSync(path.dirname(p), { recursive: true })
     fs.writeFileSync(p, `[Unit]\nDescription=AIGIT ${k}\n\n[Service]\nExecStart=${argv.map(sd).join(' ')}\nWorkingDirectory=${sd(DIR)}\nEnvironment=${sd('PATH=' + envPath())}\n${Object.entries(extraEnv()).map(([n, v]) => `Environment=${sd(n + '=' + v)}\n`).join('')}Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`)
@@ -129,23 +142,58 @@ function remove(k, { keepFile = false } = {}) {
 }
 export function installed(k) { return !!svcOf(k) && fs.existsSync(MAC ? plistPath(k) : WIN ? vbsPath(k) : unitPath(k)) }
 const running = (k) => { const id = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null); if (id) return pickleRunning(HOME, id); const f = path.join(HOME, `${fileBase(k)}.pid`); try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); return true } catch { return false } }
+// ---- 다리가 실제로 떴는지 확인(12-09) ----
+// 자동 실행 등록 파일을 쓰는 것과 '프로세스가 떠 있는 것'은 다르다. 윈도우 시작 스크립트(VBScript)는 PC 정책에 따라
+// 아예 실행되지 않을 수 있고, systemd 없는 리눅스·실패한 launchctl도 마찬가지다. 그래서 등록 뒤 pid로 확인하고,
+// 서비스가 안 띄우면 서버가 다리를 직접 detached로 띄워 준다(피클을 연결했는데 「멈춤」으로 남지 않게).
+const sleep = (ms) => new Promise((k) => setTimeout(k, ms))
+async function waitUp(k, ms = 4000) { const t0 = Date.now(); for (;;) { if (running(k)) return true; if (Date.now() - t0 >= ms) return false; await sleep(200) } }
+// 서버(또는 이 명령)에서 다리를 곧장 띄운다. 로그는 자동 실행과 같은 파일(`<이름>.out`)로
+function direct(k) {
+  const s = need(k); if (k === 'server') return null
+  const log = path.join(HOME, `${fileBase(k)}.out`)
+  let fd = null
+  try { fs.mkdirSync(HOME, { recursive: true, mode: 0o700 }); fd = fs.openSync(log, 'a') } catch {}
+  try {
+    const c = spawn(NODE, [path.join(DIR, s.file), ...s.args], { cwd: DIR, detached: true, windowsHide: true, stdio: ['ignore', fd ?? 'ignore', fd ?? 'ignore'] })
+    c.on('error', () => {})
+    c.unref()
+    return c.pid
+  } catch { return null } finally { if (fd != null) try { fs.closeSync(fd) } catch {} }
+}
+// 등록→기동→확인. how: already(이미 돎) · service(자동 실행이 띄움) · direct(서버가 직접 띄움) · none(실패)
+// pid 파일로 상태를 아는 피클 다리에만 쓴다(뮤즈·어사이드·닷츠 다리는 pid 파일이 없다)
+export async function ensureRunning(k, { waitMs = 4000, skipService = false } = {}) {
+  if (!(k === 'pickle' || keyId(k))) return { ok: running(k), how: 'unsupported' }
+  if (running(k)) return { ok: true, how: 'already' }
+  if (await waitUp(k, 1200)) return { ok: true, how: 'service' }   // 방금 등록한 자동 실행이 떠오르는 중일 수 있다(같은 다리를 두 번 띄우지 않게)
+  if (!skipService) {   // skipService: 자동 실행 스크립트를 실행하지 못한 것을 이미 안 때
+    try { if (installed(k)) kick(k); else install(k) } catch (e) { /* 자동 실행을 못 걸어도 직접 띄울 수 있다 */ }
+    if (await waitUp(k, waitMs)) return { ok: true, how: 'service' }
+  }
+  direct(k)
+  if (await waitUp(k, waitMs)) return { ok: true, how: 'direct' }
+  return { ok: false, how: 'none' }
+}
+// 피클 ID 하나의 다리를 떠 있게 한다(연결 직후·서버 기동 때·주기 점검에서)
+export async function ensurePickleRunning(id, opts) { return ensureRunning(pickleKey(id), opts) }
 export async function hello() { try { const r = await fetch(`http://127.0.0.1:${PORT}/api/hello`, { signal: AbortSignal.timeout(2000) }); const j = await r.json(); return j.app === 'agenttalk' ? j : null } catch { return null } }
 const serverUp = async () => !!(await hello())
 async function waitServer() { for (let i = 0; i < 60; i++) { if (await serverUp()) return true; await new Promise((k) => setTimeout(k, 250)) } return false }
 // 새 판으로 바뀐 뒤 자동 실행 중인 다리를 다시 띄운다(검수 중간 1: 다리는 옛 코드로 계속 돎)
-function kick(k) { if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' }); else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) } else spawnSync('systemctl', ['--user', 'restart', label(k)], { stdio: 'ignore' }) }
+function kick(k) { if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' }); else if (WIN) { remove(k, { keepFile: true }); const r = spawnSync(WSCRIPT(), [vbsPath(k)], { stdio: 'ignore', windowsHide: true }); if (r.error || r.status !== 0) throw new Error('시작 스크립트를 실행하지 못했습니다') } else spawnSync('systemctl', ['--user', 'restart', label(k)], { stdio: 'ignore' }) }
 function ensureBridge(k) { if (!installed(k)) install(k); else kick(k) }
 // 업데이트 뒤(12-02): 다리들을 먼저 다시 띄우고, 서버는 마지막에. 서버가 자기 자신을 다시 띄우므로 떨어진 프로세스에 맡긴다
 // 서버를 다시 띄우는 명령(자동 실행이 등록된 PC만). 업데이트 감시 프로세스도 이것으로 되돌린 판을 띄운다
 export function serverRestartCmd() {
   if (!installed('server')) return null
-  return MAC ? ['launchctl', 'kickstart', '-k', `gui/${process.getuid()}/${label('server')}`] : WIN ? ['wscript', vbsPath('server')] : ['systemctl', '--user', 'restart', label('server')]
+  return MAC ? ['launchctl', 'kickstart', '-k', `gui/${process.getuid()}/${label('server')}`] : WIN ? [WSCRIPT(), vbsPath('server')] : ['systemctl', '--user', 'restart', label('server')]
 }
 export function restartAll() {
   restartBridges()
   const c = serverRestartCmd()
   if (!c) return setTimeout(() => process.exit(0), 300)   // 자동 실행이 없으면 다음에 도구가 부를 때 새 판으로 뜬다
-  if (WIN) { spawn('cmd', ['/c', `timeout /t 2 /nobreak >nul & wscript "${vbsPath('server')}"`], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); setTimeout(() => process.exit(0), 300) }
+  if (WIN) { spawn('cmd', ['/c', `timeout /t 2 /nobreak >nul & "${WSCRIPT()}" "${vbsPath('server')}"`], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); setTimeout(() => process.exit(0), 300) }
   else spawn(c[0], c.slice(1), { detached: true, stdio: 'ignore' }).unref()
 }
 export function restartBridges() {
@@ -153,7 +201,7 @@ export function restartBridges() {
   for (const k of [...new Set(keys)]) {
     if (!installed(k)) continue
     if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
-    else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
+    else if (WIN) { remove(k, { keepFile: true }); spawnSync(WSCRIPT(), [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
     else spawnSync('systemctl', ['--user', 'restart', label(k)], { stdio: 'ignore' })
   }
 }
@@ -239,9 +287,18 @@ export async function connect(k, { inServer = false, interactive = false } = {})
       if (r.status !== 0 || !pickleLogged(pid)) throw new Error('피클 로그인을 마치지 못했습니다.')
     }
   }
-  install(pid ? pickleKey(pid) : k)
+  const launched = install(pid ? pickleKey(pid) : k)   // 윈도우는 시작 스크립트를 실행했는지 true/false로 알려 준다
+  // 피클 다리는 등록만으로 끝내지 않고 실제로 떴는지 확인한다(12-09).
+  // 시작 스크립트가 PC 정책(스크립트 차단)·백신·좁은 PATH 때문에 실행되지 않으면 등록 파일만 남아
+  // 예전에는 화면에 「연결됨 · 멈춤」으로 굳었다. 그때는 서버가 다리를 직접 띄운다
+  let extra = ''
+  if (pid) {
+    const r = await ensureRunning(pickleKey(pid), { skipService: launched === false })
+    if (!r.ok) throw new Error(`로그인은 됐지만 피클 다리를 켜지 못했습니다. 로그를 확인해 주세요: ${paths(HOME, pid).log}`)
+    if (r.how === 'direct') extra = ' (자동 실행이 되지 않아 서버가 직접 실행했습니다)'
+  }
   const what = pid && pid !== DEFAULT_ID ? `피클 ${pid}(${paths(HOME, pid).session})` : pid ? '피클' : SERVICES[k].label
-  return [pre, `${what}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
+  return [pre, `${what}를 연결했습니다.${extra}${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
 }
 // 설정 화면에서 QR 패스키 로그인을 마친 피클 다리를 바로 켠다(12-09)
 export async function connectPickle(id, opts) { return connect(pickleKey(id), opts) }

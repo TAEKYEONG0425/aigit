@@ -194,6 +194,26 @@ const pickleMachine = () => {
     .map((p) => ({ id: p.id, key: 'pickle:' + p.id, pickleId: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), status: pkRunning(HOME, p.id) || Date.now() - (pickleSeen.get(p.id) || 0) < 35000 ? 'idle' : 'resting', program: true, machine: PICKLE, harness: 'pickle', mux: '피클' }))
   return { id: PICKLE, label: '피클', error: null, sessions }
 }
+// 피클 다리 자가 복구(12-09): 「연결됨 + 자동 실행 등록됨 + 안 돌고 있음」인 피클을 다시 켠다.
+// 윈도우에서 시작 스크립트가 PC 정책·백신 때문에 실행되지 않거나 다리가 죽으면, 예전에는 화면에 「연결됨 · 멈춤」으로만 남았다
+const healAt = new Map(), healFail = new Map()   // 피클 ID → 마지막으로 다시 켜 본 때, 연달아 실패한 횟수(로그인 만료 등은 점점 드물게)
+async function healPickles() {
+  try {
+    const S = await import('./setup.mjs')
+    const now = Date.now()
+    const due = (p) => (healFail.get(p.id) || 0) === 0 ? 5 * 60e3 : Math.min(60 * 60e3, 5 * 60e3 * 2 ** healFail.get(p.id))
+    const list = readPickles(HOME).filter((p) => pkConnected(HOME, p.id) && !pkRunning(HOME, p.id) && S.installed('pickle:' + p.id) && now - (healAt.get(p.id) || 0) > due(p))
+    if (!list.length) return
+    const out = await Promise.all(list.map(async (p) => {
+      healAt.set(p.id, now)
+      try { return { id: p.id, ...(await S.ensurePickleRunning(p.id)) } } catch (e) { return { id: p.id, ok: false, how: e.message } }
+    }))
+    for (const x of out) {
+      if (x.ok) { healFail.delete(x.id); console.log(new Date().toISOString(), '피클 다리 다시 켬', x.id, x.how) }
+      else { healFail.set(x.id, (healFail.get(x.id) || 0) + 1); console.log(new Date().toISOString(), '피클 다리를 켜지 못함', x.id, `(${healFail.get(x.id)}번째)`, x.how) }
+    }
+  } catch (e) { console.error('피클 다리 다시 켜기', e.message) }
+}
 // 메타 뮤즈(12-01): 피클과 같은 프로그램 참가자. 뮤즈 다리(muse-bridge.mjs)가 Aside 브라우저의 muse.ai 화면으로 대화한다
 const MUSE = 'muse'; let museSeen = 0
 const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: !museSeen && !profiles().muse ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
@@ -708,7 +728,7 @@ http.createServer(async (q, s) => {
     }
     throw bad('없는 동작', 404)
   } catch (e) { send({ error: e.message, ...(e.code && typeof e.code === 'string' && /^[a-z_]+$/.test(e.code) ? { code: e.code } : {}) }, e.c || 400) }   // code: 화면이 고른 언어로 바꿔 보여 줄 오류(12-02)
-}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); WG = startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인', guestProfile, hasProfile: (gid) => !!profiles()['web:' + gid] })
+}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); setTimeout(healPickles, 5000).unref?.(); setInterval(healPickles, 60e3).unref?.(); WG = startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인', guestProfile, hasProfile: (gid) => !!profiles()['web:' + gid] })
   if (CFG.office?.enabled !== false && !process.env.AGENTTALK_NO_OFFICE) office = startOfficeSync({ cfg: CFG.office || {}, rooms: () => [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt), peers: () => Promise.all(machines.map(peersOf)), desk: () => desks.size > 0 || Date.now() - deskSeen < 35000,
     exec: async (p, body) => { const x = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'x-agenttalk': OWNER, 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || `HTTP ${x.status}`); return j } }) })
 for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { cancelPasskeyLogin(); office?.stop(); for (const c of tunnels.values()) c.kill(); process.exit(0) })
