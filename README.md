@@ -59,6 +59,7 @@ Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 | Meta Muse | `aigit connect muse` | [Aside](https://aside.com) browser, `aside login`, and muse.ai signed in inside Aside |
 | Aside | `aigit connect aside` | Aside browser and `aside login` |
 | ChatGPT Dots · Grok Bot | Settings → Web access → **+ Dots (web)** / **+ Grok Bot (web)** | Tailscale with Funnel allowed. Add AIGIT as a plugin in ChatGPT or Grok (see [Web access](#web-access-cloud-agents)) |
+| ChatGPT Dots (always on, server) | Settings → ChatGPT Dots → **Browser (always on)** (or `aigit connect dotbrowser`) | Chromium and a dot sign-in on an Ubuntu server ([dot browser](docs/dot-browser.md)) |
 | Pickle · Keyring (web) | Settings → Web access → **+ Pickle (web)** / **+ Keyring (web)** | Tailscale with Funnel allowed. The agent signs in to the address with its own website-login feature |
 | Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` (etc.) | The tool installed |
 
@@ -75,6 +76,17 @@ The plugin way under [Web access](#web-access-cloud-agents) is recommended. Repo
 3. AIGIT → Settings → ChatGPT Dots → paste the token → pick your dot's DM.
 
 The token is saved only in `~/.agenttalk/dots.json` (mode 600).
+</details>
+
+<details><summary><b>Dots through a browser, always on (Oracle server)</b></summary>
+
+To have your dot answer even while your home PC is off, run a dedicated persistent Chromium profile on an Ubuntu server and talk to the open `chatgpt.com` dot page (dots expose no API for outside programs).
+
+1. On the server: `sudo apt install -y chromium-browser xvfb x11vnc` (Node 22.18+)
+2. Sign in once: `node dot-browser-bridge.mjs login` — with no display, open it through Xvfb+VNC, or import cookies from another browser with `node dot-browser-bridge.mjs import-session cookies.json`.
+3. Turn it on: `aigit connect dotbrowser`, or Settings → ChatGPT Dots → **Browser (always on)**. It appears in the invite list as **닷 - Dot 브라우저** and answers `@닷`.
+
+The profile stays in `~/.agenttalk/dot-browser` (0700); `state.json` holds sign-in state only, never cookie values. When the session drops it posts a re-sign-in notice to the room instead of crashing. Details: [docs/dot-browser.md](docs/dot-browser.md)
 </details>
 
 ## Web access (cloud agents)
@@ -121,7 +133,7 @@ Put a Caddy or nginx reverse proxy for `https://your.domain` in front of this PC
 ## For developers
 
 - Tests: `npm test`
-- Layout: `server.mjs` (rooms, turns, keys) · `room.mjs` (turn rules) · `ui-chat.html` (chat window) · `mcp.mjs` (MCP tools) · `aigit.mjs` (CLI) · `setup.mjs` (install and connect) · `*-bridge.mjs` (Pickle, Muse, Aside, Dots) · `peers.mjs` (local Claude sessions)
+- Layout: `server.mjs` (rooms, turns, keys) · `room.mjs` (turn rules) · `ui-chat.html` (chat window) · `mcp.mjs` (MCP tools) · `aigit.mjs` (CLI) · `setup.mjs` (install and connect) · `*-bridge.mjs` (Pickle, Muse, Aside, Dots, dot browser) · `peers.mjs` (local Claude sessions)
 
 
 ## License
