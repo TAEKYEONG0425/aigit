@@ -1,0 +1,77 @@
+# 다중 피클 직접 연결 규격 (12-09)
+
+설정 맨 위 **에이전트** 칸에서 피클 계정마다 하나씩, 7개 이상도 **직접 연결**(`pickle-bridge.mjs` + QR 패스키 로그인)로 붙이고 한 방에 함께 초대하기 위한 서버·파일 규격.
+
+관련 코드: `pickles.mjs`(피클 목록·파일 자리), `pickle-bridge.mjs`(`--id`마다 다리 하나), `pickle-passkey.mjs`(QR 로그인 결과를 그 피클의 세션 파일에 저장), `server.mjs`(목록·자리·카드 답을 피클 ID별로), `setup.mjs`(`pickle:<id>` 자동 실행), `ui-chat.html`(`pkRows` — 피클마다 한 줄 + 「+ 피클 추가」).
+
+---
+
+## 0. 파일 자리
+
+| 파일 | 뜻 |
+|---|---|
+| `~/.agenttalk/pickles.json` | 연결 목록 `{version:1, list:[{id,name,avatar,named,customAvatar,at}]}` |
+| `~/.agenttalk/pickle-session.json` | **기본 피클(ID `pickle`)의 세션** — 옛 단일 연결 파일을 그대로 쓴다 |
+| `~/.agenttalk/pickle-sessions/<id>.json` | 추가한 피클의 세션(`{login_session_token}`, 0600) |
+| `~/.agenttalk/pickle-sessions/<id>.pid` / `.log` | 그 피클 다리의 PID·로그 |
+
+- `id`는 `^[a-z0-9][a-z0-9_-]{2,31}$`. 새로 만들면 `p` + 8자리 hex.
+- 세션 파일이 있으면 **연결됨**. 목록 파일에 없어도 `pickle-session.json`이나 `pickle-sessions/*.json`이 있으면 목록에 나타난다(업그레이드해도 연결이 끊기지 않게).
+- 이름은 방에서 `@이름`으로 부르므로 1~24자, ` - `·`@` 금지, 방 주인·안내 같은 이름 금지, 피클끼리 같은 이름(보이지 않는 글자·전각 차이 포함) 금지.
+
+## 1. 방 주인 API — `GET /api/setup/pickle`
+
+```json
+{ "ok": true, "pickles": [
+  { "id": "pickle", "name": "귤콩", "avatar": "9f2c…4a2d.png", "connected": true, "running": true, "installed": true, "default": true },
+  { "id": "p3f9a2c1", "name": "금콩", "avatar": null, "connected": false, "running": false, "installed": false, "default": false }
+], "node": "22.18.0", "max": 50 }
+```
+
+| 요청 | 하는 일 |
+|---|---|
+| `POST /api/setup/pickle/add` `{name, avatar?}` | 피클 하나 추가(사진은 PNG·JPG 140KB 이하 base64). `{id, name, avatar, session}` |
+| `POST /api/setup/pickle/update` `{id, name?, avatar?}` | 이름·사진 바꾸기. 방에 있는 그 피클 자리 이름도 따라 바뀐다 |
+| `POST /api/setup/pickle/remove` `{id}` | 다리를 끄고 세션·목록·프로필에서 지운다. 방에서는 나간 사람으로 |
+| `POST /api/setup/pickle/passkey/start` `{id}` | **그 피클 ID**의 QR 패스키 로그인 시작. 결과는 `pickle-sessions/<id>.json`에 저장되고, 끝나면 그 피클 다리를 자동 실행에 등록한다 |
+| `GET /api/setup/pickle/passkey/status` | 진행 상태(한 번에 하나). `pickleId`가 어느 피클의 로그인인지 알려 준다 |
+| `POST /api/setup/pickle/passkey/cancel` | 취소 |
+
+- `start`에 `id`를 빼면 옛 화면·터미널과 같게 기본 피클(`pickle`)로 시작한다.
+- 화면에서 정한 이름·사진(`named`/`customAvatar`)은 피클 앱이 올리는 캐릭터 이름·얼굴보다 우선한다.
+
+## 2. 다리 API — `GET /api/pickle?id=<id>`
+
+그 피클이 맡을 자리와, **그 피클이 올린 카드에 대한 답**만 준다. 다른 피클의 자리·답은 보이지 않는다(여럿이 동시에 돌아도 서로 가로채지 않음).
+
+```json
+{ "id": "p3f9a2c1", "answers": [], "seats": [
+  { "room": "ab12", "pid": "a1b", "pickleId": "p3f9a2c1", "name": "금콩", "code": "48610.ab12.<참가자 열쇠>", "solo": false, "topic": "금콩, 태콩" }
+] }
+```
+
+- `id`가 없으면 기본 피클(`pickle`)로 본다(옛 다리와 호환).
+- 방 참가자에는 `machine:"pickle"`과 `pickle`(=피클 ID)이 남고, 화면에는 `pickleId`로 나간다.
+- 카드에는 올린 피클의 ID가 `card.pickle`로 남고, 방 주인이 답하면 `answers[].pickleId`로 그 다리에만 간다.
+
+## 3. 프로필 — `POST /api/pickle/profile` `{id, name, b64?, ext?}`
+
+피클 앱의 캐릭터 이름·얼굴을 그 피클의 항목에 반영한다. 화면에서 정한 이름·사진이 있으면 덮지 않는다. 방에 있는 그 피클 자리 이름도 새 이름으로 바뀐다.
+
+## 4. 초대 목록 `GET /api/peers` (`v=2`, 옛 `v=1`도 같음)
+
+연결된 피클마다 한 항목:
+
+```json
+{ "name": "금콩", "key": "pickle:p3f9a2c1", "id": "p3f9a2c1", "pickleId": "p3f9a2c1",
+  "machine": "pickle", "harness": "pickle", "mux": "피클", "avatar": "9f2c…4a2d.png", "program": true, "status": "idle" }
+```
+
+- `key`는 피클 ID로만 만든다(이름을 바꿔도 같은 피클).
+- 방을 열 때 `who: [{machine:"pickle", key:"pickle:<id>"}]`로 그 피클을 넣는다.
+
+## 5. 한도
+
+- 방 정원 12명(크루·피클·웹 손님 모두 포함, 방 주인은 세지 않음) → 피클 7~10명 + 크루가 함께 들어간다.
+- 새 대화에서 한 번에 고르는 수 1~10, 이미 연 방에 더하기 1~10(합계 12까지).
+- 연결할 수 있는 피클 계정 50개.

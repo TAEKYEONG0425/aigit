@@ -1,0 +1,241 @@
+// 피클 여러 개 직접 연결(2026-12-09): 설정 맨 위 「에이전트」에서 피클 계정마다 하나씩 붙인다.
+// 여기서 보는 것: ① 옛 단일 세션 파일을 기본 피클로 그대로 읽는다 ② 이름·사진·빼기가 피클 ID별로 동작한다
+// ③ 연결된 피클이 여럿이면 초대 목록에 각자 이름·key로 뜨고, 한 방에 7명 이상 함께 들어간다
+// ④ 다리(/api/pickle?id=)가 서로의 자리·카드 답을 가로채지 않는다 ⑤ 다리 두 개가 한 방에서 각자 이름으로 답한다
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'
+import * as P from '../pickles.mjs'
+import * as R from '../room.mjs'
+import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from '../pickle-passkey.mjs'
+
+const D = path.resolve(import.meta.dirname, '..'), nap = (ms) => new Promise((k) => setTimeout(k, ms))
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aigit-mp-'))
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4a10000000049454e44ae426082', 'hex')
+const writeSession = (home, id) => { const f = P.paths(home, id).session; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ login_session_token: 'test-' + id }), { mode: 0o600 }) }
+
+// ── 단위: 목록·이름·하위 호환 ──
+test('피클 목록: 옛 단일 세션은 기본 피클로 그대로 읽고, 추가한 피클은 ID별 파일을 쓴다', () => {
+  const home = tmp()
+  assert.deepEqual(P.paths(home), { session: path.join(home, 'pickle-session.json'), pid: path.join(home, 'pickle-bridge.pid'), log: path.join(home, 'pickle-bridge.log') })
+  assert.equal(P.readPickles(home).length, 0)
+  fs.writeFileSync(path.join(home, 'pickle-session.json'), JSON.stringify({ login_session_token: 'old' }), { mode: 0o600 })
+  const l0 = P.readPickles(home)
+  assert.deepEqual(l0.map((p) => p.id), ['pickle'])
+  assert.equal(P.connected(home), true)
+  const a = P.addPickle(home, { name: '금콩' })
+  assert.match(a.id, /^[a-z0-9]{3,}$/)
+  assert.deepEqual(P.paths(home, a.id).session, path.join(home, 'pickle-sessions', a.id + '.json'))
+  writeSession(home, a.id)
+  const l1 = P.readPickles(home)
+  assert.deepEqual(l1.map((p) => p.id).sort(), ['pickle', a.id].sort())
+  assert.equal(P.connected(home, a.id), true)
+  // 폴더에만 남은 세션도 목록에 보인다(연결이 사라지지 않게)
+  writeSession(home, 'pdeadbeef')
+  assert.ok(P.readPickles(home).some((p) => p.id === 'pdeadbeef'))
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test('피클 이름: 같은 이름(공백·전각 차이 포함)과 방 주인 같은 이름은 받지 않는다', () => {
+  const home = tmp()
+  const a = P.addPickle(home, { name: '금콩' })
+  assert.throws(() => P.addPickle(home, { name: ' 금콩 ' }), /같은 이름/)
+  assert.throws(() => P.addPickle(home, { name: '금\u200B콩' }), /같은 이름/)
+  assert.throws(() => P.addPickle(home, { name: '방 주인' }), /쓸 수 없는/)
+  assert.throws(() => P.addPickle(home, { name: '' }), /이름/)
+  assert.throws(() => P.addPickle(home, { name: '금콩 - 집' }), /쓸 수 없는/)
+  assert.throws(() => P.updatePickle(home, a.id, { name: '방 주인' }), /쓸 수 없는/)
+  const b = P.addPickle(home, { name: '태콩' })
+  assert.throws(() => P.updatePickle(home, b.id, { name: '금콩' }), /같은 이름/)
+  const up = P.updatePickle(home, b.id, { name: '태콩이', avatar: 'a'.repeat(24) + '.png', customAvatar: true })
+  assert.equal(up.name, '태콩이'); assert.equal(up.avatar, 'a'.repeat(24) + '.png')
+  // 다리가 올린 피클 앱 이름은 화면에서 정한 이름을 덮지 않는다
+  const noted = P.noteProfile(home, b.id, { name: 'TaeKong', avatar: 'b'.repeat(24) + '.jpg' })
+  assert.equal(noted.name, '태콩이'); assert.equal(noted.avatar, 'a'.repeat(24) + '.png')
+  // 화면에서 정하지 않은 피클은 앱 이름·얼굴을 쓴다
+  const c = P.addPickle(home, { name: '귤콩', named: false })
+  const n2 = P.noteProfile(home, c.id, { name: 'Gyu', avatar: 'c'.repeat(24) + '.jpg' })
+  assert.equal(n2.name, 'Gyu'); assert.equal(n2.avatar, 'c'.repeat(24) + '.jpg')
+  // 빼기: 목록과 세션 파일이 함께 사라진다
+  writeSession(home, b.id)
+  P.removePickle(home, b.id)
+  assert.ok(!P.readPickles(home).some((p) => p.id === b.id))
+  assert.equal(fs.existsSync(P.paths(home, b.id).session), false)
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test('한 방에 피클 8명: 각자 이름으로 @부름이 그 피클에게만 간다', () => {
+  const names = ['금콩', '태콩', '귤콩', '키링', '루미', '닷', '그록', '보리']
+  const r = R.newChat({ who: [...names.map((name, i) => ({ name, machine: 'pickle', pickleId: 'p' + i })), { name: '크루 - 집', machine: 'local' }] })
+  assert.equal(r.people.length, 9)
+  assert.equal(r.people.filter((p) => p.machine === 'pickle').length, 8)
+  for (const p of r.people.filter((x) => x.machine === 'pickle')) assert.ok(p.pickle)
+  assert.deepEqual(R.called(r, '@귤콩 확인해 줘'), [r.people.find((p) => p.name === '귤콩').id])
+  assert.equal(R.called(r, '@all 모여').length, 9)
+  // 나갔다가 다시 더하면 피클 ID로 같은 자리를 되살린다(이름이 바뀌어도)
+  const gyul = r.people.find((p) => p.name === '귤콩')
+  R.chatLeave(r, gyul, '연결 해제')
+  const back = R.chatAdd(r, { name: '귤콩이', machine: 'pickle', pickleId: gyul.pickle })
+  assert.equal(back.id, gyul.id); assert.equal(back.name, '귤콩이')
+})
+
+test('피클마다 따로 로그인: QR 패스키 결과가 그 피클의 세션 파일에 저장된다', async () => {
+  const home = tmp(), dir = tmp(), id = 'pabc1234'
+  const fake = path.join(dir, 'fake-pk.mjs')
+  fs.writeFileSync(fake, `#!/usr/bin/env node
+import fs from 'node:fs'
+import path from 'node:path'
+const out = process.argv[process.argv.indexOf('--out') + 1]
+console.log(JSON.stringify({ event: 'qr', url: 'FIDO:/1010101010101010' }))
+setTimeout(() => { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify({ login_session_token: 'tok_secret' }), { mode: 0o600 }); console.log(JSON.stringify({ event: 'done' })) }, 60)
+`, { mode: 0o755 })
+  const prev = process.env.AIGIT_PASSKEY_BIN
+  process.env.AIGIT_PASSKEY_BIN = fake
+  try {
+    let connected = ''
+    const st0 = startPasskeyLogin({ home, sessionPath: P.paths(home, id).session, pickleId: id, onDone: async () => { connected = id; return 'ok' } })
+    assert.equal(st0.pickleId, id)
+    let final = null
+    for (let i = 0; i < 80; i++) { await nap(25); const st = passkeyStatus(); if (st.qr) assert.match(st.qr, /^<svg/); if (st.done) { final = st; break } }
+    assert.equal(connected, id)
+    assert.equal(final?.state, 'done')
+    assert.equal(fs.existsSync(path.join(home, 'pickle-sessions', id + '.json')), true)
+    assert.equal(fs.existsSync(path.join(home, 'pickle-session.json')), false)   // 기본 피클 파일은 건드리지 않는다
+    assert.ok(!JSON.stringify(passkeyStatus()).includes('tok_secret'))
+  } finally {
+    cancelPasskeyLogin()
+    if (prev !== undefined) process.env.AIGIT_PASSKEY_BIN = prev; else delete process.env.AIGIT_PASSKEY_BIN
+    fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ── 서버를 띄워: 초대 목록·자리·카드 답이 피클마다 따로 ──
+test('피클 여럿: 초대 목록·자리·카드 답이 피클마다 따로 움직인다', { timeout: 120000 }, async () => {
+  const H = tmp(), PORT = 48995, bin = path.join(H, 'bin')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"crew1","name":"크루 - 집","status":"idle"},{"sessionId":"crew2","name":"금콩 - 집","status":"idle"}]'\n`, { mode: 0o755 })
+  const sv = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT) }, stdio: 'ignore' })
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const call = async (m, p, b, key = own) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': key }, body: b === undefined ? undefined : JSON.stringify(b) }); return { status: x.status, j: await x.json().catch(() => ({})) } }
+    const api = async (m, p, b) => (await call(m, p, b)).j
+    const bad = async (m, p, b) => (await call(m, p, b)).status
+
+    // 1) 이름·사진을 정해 8명을 만들고, 그중 7명을 연결된 것으로(세션 파일) 만든다
+    const made = []
+    for (const [i, n] of ['금콩', '태콩', '귤콩', '키링', '루미', '닷', '그록', '보리'].entries()) {
+      const r = await api('POST', 'setup/pickle/add', { name: n, ...(i === 0 ? { avatar: PNG.toString('base64') } : {}) })
+      assert.ok(r.id)
+      made.push(r)
+      if (i < 7) writeSession(H, r.id)
+    }
+    assert.equal(new Set(made.map((x) => x.id)).size, 8)
+    assert.equal(await bad('POST', 'setup/pickle/add', { name: '금콩' }), 400)
+    assert.equal(await bad('POST', 'setup/pickle/add', { name: '방 주인' }), 400)
+    let list = await api('GET', 'setup/pickle')
+    assert.equal(list.pickles.length, 8)
+    assert.equal(list.pickles.filter((p) => p.connected).length, 7)
+    assert.match(list.pickles.find((p) => p.id === made[0].id).avatar, /^[0-9a-f]{24}\.png$/)
+    // 옛 단일 파일을 기본 피클로: 이미 연결된 피클이 목록에서 사라지지 않는다
+    fs.writeFileSync(path.join(H, 'pickle-session.json'), JSON.stringify({ login_session_token: 'legacy' }), { mode: 0o600 })
+    list = await api('GET', 'setup/pickle')
+    assert.ok(list.pickles.some((p) => p.id === 'pickle' && p.connected))
+
+    // 2) 초대 목록(v=2)에 연결된 피클이 각자 이름·고유 key로 뜬다
+    const peers = await api('GET', 'peers?v=2')
+    const pk = peers.machines.flatMap((m) => m.sessions).filter((s) => String(s.key || '').startsWith('pickle:'))
+    assert.equal(new Set(pk.map((s) => s.key)).size, pk.length)
+    for (const x of made.slice(0, 7)) assert.ok(pk.some((s) => s.key === 'pickle:' + x.id && s.name === x.name && s.machine === 'pickle' && s.pickleId === x.id))
+    assert.ok(pk.some((s) => s.key === 'pickle:pickle'))
+    // v=1(옛 화면)에도 피클마다 key·이름·아바타가 있다
+    const v1 = (await api('GET', 'peers')).machines.find((m) => m.id === 'pickle')
+    const a1 = v1.sessions.find((s) => s.key === 'pickle:' + made[0].id)
+    assert.deepEqual([a1.name, a1.machine, a1.harness], ['금콩', 'pickle', 'pickle'])
+    assert.match(a1.avatar, /^[0-9a-f]{24}\.png$/)
+
+    // 3) 7명의 피클 + 크루 한 명이 한 방에 함께 들어간다
+    const who = [...made.slice(0, 7).map((x) => ({ machine: 'pickle', key: 'pickle:' + x.id })), { machine: 'local', key: 'crew1' }]
+    const room = await api('POST', 'rooms', { kind: 'chat', who })
+    assert.ok(room.id)
+    const inRoom = room.people.filter((p) => p.machine === 'pickle')
+    assert.equal(inRoom.length, 7)
+    assert.deepEqual(inRoom.map((p) => p.name), ['금콩', '태콩', '귤콩', '키링', '루미', '닷', '그록'])
+    for (const p of inRoom) assert.ok(p.pickleId)
+    assert.equal(room.people.length, 8)
+    // 같은 이름(@부르기)이 겹치면 한 방에 넣지 않는다
+    assert.equal(await bad('POST', 'rooms', { kind: 'chat', who: [{ machine: 'local', key: 'crew2' }, { machine: 'pickle', key: 'pickle:' + made[0].id }] }), 400)
+
+    // 4) 다리 자리: 자기 피클 자리만 준다(서로 가로채지 않는다)
+    const A = made[0], B = made[1]
+    const seatA = (await api('GET', `pickle?id=${A.id}`)).seats, seatB = (await api('GET', `pickle?id=${B.id}`)).seats
+    assert.deepEqual(seatA.map((s) => s.name), ['금콩'])
+    assert.deepEqual(seatB.map((s) => s.name), ['태콩'])
+    assert.equal(seatA[0].room, room.id)
+    assert.match(seatA[0].code, new RegExp(`^${PORT}\\.${room.id}\\.`))
+    assert.deepEqual((await api('GET', 'pickle?id=pickle')).seats, [])   // 기본 피클은 이 방에 없다
+
+    // 5) 카드 답도 그 카드를 올린 피클에게만 간다
+    const rf = JSON.parse(fs.readFileSync(path.join(H, 'rooms', room.id + '.json'), 'utf8'))
+    const tokA = rf.people.find((p) => p.pickle === A.id).token
+    const card = { id: 'pk-a1', kind: 'choice', state: 'pending', question: '금요일 저녁으로 할까요?', options: [{ id: 'y', label: '네' }, { id: 'n', label: '아니요' }] }
+    assert.equal((await call('POST', `rooms/${room.id}/card`, card, tokA)).status, 200)
+    assert.equal((await api('POST', `rooms/${room.id}/answer`, { card: 'pk-a1', option: 'y' })).ok, true)
+    assert.deepEqual((await api('GET', `pickle?id=${B.id}`)).answers, [])   // 다른 피클은 받지 않는다
+    const ansA = (await api('GET', `pickle?id=${A.id}`)).answers
+    assert.equal(ansA.length, 1)
+    assert.deepEqual([ansA[0].card, ansA[0].option, ansA[0].label], ['pk-a1', 'y', '네'])
+    assert.equal(ansA[0].pickleId, A.id)
+    assert.deepEqual((await api('GET', `pickle?id=${A.id}`)).answers, [])   // 한 번 가져가면 사라진다
+    // 방 화면에는 어느 피클의 카드인지 남는다
+    const rv = await api('GET', `rooms/${room.id}`)
+    assert.equal(rv.messages.find((m) => m.kind === 'card').card.pickle, A.id)
+
+    // 6) 이름 바꾸기: 방에 있는 그 피클 자리 이름도 따라 바뀐다
+    assert.equal((await api('POST', 'setup/pickle/update', { id: B.id, name: '태콩이' })).name, '태콩이')
+    assert.equal((await api('GET', `rooms/${room.id}`)).people.find((p) => p.pickleId === B.id).name, '태콩이')
+
+    // 7) 빼기: 세션·목록에서 지우고, 방에서는 나간 사람으로
+    assert.equal((await api('POST', 'setup/pickle/remove', { id: B.id })).ok, true)
+    assert.equal(fs.existsSync(P.paths(H, B.id).session), false)
+    assert.ok(!(await api('GET', 'setup/pickle')).pickles.some((p) => p.id === B.id))
+    assert.equal((await api('GET', `rooms/${room.id}`)).people.find((p) => p.pickleId === B.id).state, 'left')
+    assert.ok(!(await api('GET', 'peers?v=2')).machines.flatMap((m) => m.sessions).some((s) => s.key === 'pickle:' + B.id))
+
+    // 8) 남은 피클 자리는 그대로
+    assert.deepEqual((await api('GET', `pickle?id=${A.id}`)).seats.map((s) => s.name), ['금콩'])
+  } finally { sv.kill(); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+// ── 다리 두 개를 실제로 띄워(피클 서버만 가짜): 한 방에서 각자 이름으로 답한다 ──
+test('피클 다리 두 개: 같은 방에서 서로의 자리를 가로채지 않고 각자 답한다', { timeout: 120000 }, async () => {
+  const H = tmp(), PORT = 48996, bin = path.join(H, 'bin')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"crew1","name":"크루 - 집","status":"idle"}]'\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1' }
+  const sv = spawn('node', [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  const bridges = []
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const api = async (m, p, b) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': own }, body: b === undefined ? undefined : JSON.stringify(b) }); return x.json() }
+    const A = await api('POST', 'setup/pickle/add', { name: '금콩' })
+    const B = await api('POST', 'setup/pickle/add', { name: '태콩' })
+    writeSession(H, A.id); writeSession(H, B.id)
+    const room = await api('POST', 'rooms', { kind: 'chat', who: [{ machine: 'pickle', key: 'pickle:' + A.id }, { machine: 'pickle', key: 'pickle:' + B.id }] })
+    assert.equal(room.people.length, 2)
+    for (const id of [A.id, B.id]) bridges.push(spawn('node', [path.join(D, 'pickle-bridge.mjs'), 'run', '--id', id], { env, stdio: 'ignore' }))
+    // 두 다리가 방에 들어와(joined) 기다릴 때까지
+    let joined = false
+    for (let i = 0; i < 60 && !joined; i++) { await nap(500); const r = await api('GET', `rooms/${room.id}`); joined = r.people.every((p) => p.state === 'joined') }
+    assert.ok(joined, '두 다리가 방에 들어옴')
+    await api('POST', `rooms/${room.id}/messages`, { text: '둘 다 안녕' })
+    let msgs = []
+    for (let i = 0; i < 80; i++) { await nap(500); const r = await api('GET', `rooms/${room.id}`); msgs = r.messages.filter((m) => m.kind === 'talk'); if (msgs.length >= 2) break }
+    assert.equal(msgs.length, 2, '한 사람이 두 번 답하지 않는다')
+    assert.deepEqual(msgs.map((m) => m.from).sort(), ['금콩', '태콩'])
+    for (const m of msgs) assert.match(m.text, /받은 글/, '방 글을 받아 답했다')
+    // 피클마다 자기 세션·PID·로그 자리를 쓴다
+    for (const id of [A.id, B.id]) { assert.ok(fs.existsSync(P.paths(H, id).log), '피클별 로그'); assert.ok(fs.existsSync(P.paths(H, id).pid), '피클별 PID') }
+  } finally { for (const b of bridges) b.kill('SIGTERM'); sv.kill(); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+})

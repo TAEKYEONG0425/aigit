@@ -1,6 +1,7 @@
 // 에이지트 설치·연결(12-01 배포판). 터미널 명령(aigit setup …)과 화면(설정 패널, 서버의 /api/setup)이 같은 함수를 쓴다.
 //   aigit setup               서버를 로그인할 때 자동으로 뜨게 등록하고 지금 띄운다(설정 파일이 없으면 만든다)
 //   aigit connect <이름>       muse | aside | pickle | dots — 준비물을 확인하고(로그인 등) 그 다리를 자동 실행에 등록한다
+//                             피클을 여럿 연결했으면 pickle:<id> 로 그 피클 다리만 켜고 끈다(12-09)
 //                             claude | codex | antigravity | gemini | cursor | kimi — 그 도구에 에이지트 MCP를 붙인다
 //   aigit disconnect <이름>    그 다리·도구만 뺀다(기록·로그인은 남긴다)
 //   aigit status              서버·다리·도구·준비물 상태
@@ -11,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { DIR, HOME, settings } from './settings.mjs'
+import { DEFAULT_ID, validId, paths, readPickles, connected, running as pickleRunning, displayName } from './pickles.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const NODE = process.execPath
@@ -26,7 +28,24 @@ export const SERVICES = {
   toolbridge: { file: 'tool-bridge.mjs', args: ['run'], label: '도구 다리' },   // Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 돌린다(12-02)
 }
 const prefix = () => settings().servicePrefix || 'com.aigit.'   // 서비스 이름 앞부분(만든 사람 PC는 옛 이름 com.lean.agenttalk- 를 설정으로 씀)
-const label = (k) => prefix() + (k === 'server' ? 'server' : k + '-bridge')
+// 서비스 키: 'pickle'은 옛 단일 피클, 'pickle:<id>'는 피클 ID 하나(12-09). ID마다 자동 실행을 따로 등록한다
+const pickleKey = (id) => 'pickle:' + id
+const keyId = (k) => (typeof k === 'string' && k.startsWith('pickle:') ? k.slice(7) : null)
+const svcOf = (k) => {
+  if (SERVICES[k]) return SERVICES[k]
+  const id = keyId(k)
+  if (id && validId(id)) return { file: 'pickle-bridge.mjs', args: ['run', '--id', id], label: '피클' }
+  return null
+}
+const need = (k) => { const s = svcOf(k); if (!s) throw new Error(`모르는 연결: ${k}`); return s }
+const fileBase = (k) => {
+  if (k === 'server') return 'server'
+  if (k === 'pickle') return 'pickle-bridge'
+  const id = keyId(k)
+  if (id) return id === DEFAULT_ID ? 'pickle-bridge' : 'pickle-bridge-' + id
+  return k + '-bridge'
+}
+const label = (k) => prefix() + (k === 'server' ? 'server' : fileBase(k))
 
 // ---- 준비물 ----
 function which(cmd) {
@@ -49,7 +68,7 @@ export function asideState() {
   if (r.status !== 0) return { ok: false, bin, need: 'login', why: 'Aside 명령줄 로그인이 필요합니다. 터미널에서 aside login 을 실행한 뒤 Aside 앱 설정 > 계정 > 기기에서 확인해 주세요.' }
   return { ok: true, bin }
 }
-export const pickleLogged = () => fs.existsSync(path.join(HOME, 'pickle-session.json'))
+export const pickleLogged = (id = DEFAULT_ID) => connected(HOME, id)
 export const dotsReady = () => { try { return !!JSON.parse(fs.readFileSync(path.join(HOME, 'dots.json'), 'utf8')).channel } catch { return false } }
 
 // ---- 자동 실행 등록 ----
@@ -62,7 +81,7 @@ const vbsPath = (k) => path.join(startupDir(), `${label(k)}.vbs`)
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const sd = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`   // systemd 값(검수 낮음 2)
 function install(k) {
-  const s = SERVICES[k], argv = [NODE, path.join(DIR, s.file), ...s.args], log = path.join(HOME, `${k === 'server' ? 'server' : k + '-bridge'}.out`)
+  const s = need(k), argv = [NODE, path.join(DIR, s.file), ...s.args], log = path.join(HOME, `${fileBase(k)}.out`)
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
   if (MAC) {
     const p = plistPath(k); fs.mkdirSync(path.dirname(p), { recursive: true })
@@ -102,13 +121,14 @@ function install(k) {
 function remove(k, { keepFile = false } = {}) {
   if (MAC) { spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' }); fs.rmSync(plistPath(k), { force: true }) }
   else if (WIN) {
-    const pidf = path.join(HOME, k === 'server' ? 'server.pid' : `${k}-bridge.pid`)   // 돌고 있는 것은 pid 파일로 끈다
+    const id = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null)
+    const pidf = id ? paths(HOME, id).pid : path.join(HOME, `${fileBase(k)}.pid`)   // 돌고 있는 것은 pid 파일로 끈다
     try { process.kill(Number(fs.readFileSync(pidf, 'utf8'))) } catch {}
     if (!keepFile) fs.rmSync(vbsPath(k), { force: true })
   } else { spawnSync('systemctl', ['--user', 'disable', '--now', label(k)], { stdio: 'ignore' }); fs.rmSync(unitPath(k), { force: true }) }
 }
-export function installed(k) { return fs.existsSync(MAC ? plistPath(k) : WIN ? vbsPath(k) : unitPath(k)) }
-const running = (k) => { const f = path.join(HOME, `${k}-bridge.pid`); try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); return true } catch { return false } }
+export function installed(k) { return !!svcOf(k) && fs.existsSync(MAC ? plistPath(k) : WIN ? vbsPath(k) : unitPath(k)) }
+const running = (k) => { const id = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null); if (id) return pickleRunning(HOME, id); const f = path.join(HOME, `${fileBase(k)}.pid`); try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); return true } catch { return false } }
 export async function hello() { try { const r = await fetch(`http://127.0.0.1:${PORT}/api/hello`, { signal: AbortSignal.timeout(2000) }); const j = await r.json(); return j.app === 'agenttalk' ? j : null } catch { return null } }
 const serverUp = async () => !!(await hello())
 async function waitServer() { for (let i = 0; i < 60; i++) { if (await serverUp()) return true; await new Promise((k) => setTimeout(k, 250)) } return false }
@@ -129,7 +149,8 @@ export function restartAll() {
   else spawn(c[0], c.slice(1), { detached: true, stdio: 'ignore' }).unref()
 }
 export function restartBridges() {
-  for (const k of ['muse', 'aside', 'pickle', 'dots', 'toolbridge']) {
+  const keys = ['muse', 'aside', 'pickle', 'dots', 'toolbridge', ...readPickles(HOME).map((p) => (p.id === DEFAULT_ID ? 'pickle' : pickleKey(p.id)))]
+  for (const k of [...new Set(keys)]) {
     if (!installed(k)) continue
     if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
     else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
@@ -205,37 +226,59 @@ export async function connect(k, { inServer = false, interactive = false } = {})
   if (TOOLS[k]) { const msg = connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
     if (['claude', 'codex', 'gemini'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
     return msg }
-  if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, ${Object.keys(TOOLS).join(', ')}`)
+  const pid = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null)
+  if (!svcOf(k) || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, ${Object.keys(TOOLS).join(', ')}`)
   const pre = installed('server') ? '' : await setup({ inServer })
   if (k === 'muse' || k === 'aside') { const a = asideState(); if (!a.ok) throw new Error(a.why) }
   if (k === 'dots' && !dotsReady()) throw new Error('설정 화면의 Dots에서 슬랙 토큰을 넣고 닷과의 DM을 먼저 골라 주세요.')
-  if (k === 'pickle') {
+  if (pid) {
     if (!nodeOk()) throw new Error(`피클 연결에는 Node 22.18 이상이 필요합니다(지금 ${process.versions.node}).`)
-    if (!pickleLogged()) {
+    if (!pickleLogged(pid)) {
       if (!interactive) throw new Error('피클 로그인이 먼저 필요합니다.')
-      const r = spawnSync(NODE, [path.join(DIR, 'pickle-bridge.mjs'), 'login'], { stdio: 'inherit' })
-      if (r.status !== 0 || !pickleLogged()) throw new Error('피클 로그인을 마치지 못했습니다.')
+      const r = spawnSync(NODE, [path.join(DIR, 'pickle-bridge.mjs'), 'login', '--id', pid], { stdio: 'inherit' })
+      if (r.status !== 0 || !pickleLogged(pid)) throw new Error('피클 로그인을 마치지 못했습니다.')
     }
   }
-  install(k)
-  return [pre, `${SERVICES[k].label}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
+  install(pid ? pickleKey(pid) : k)
+  const what = pid && pid !== DEFAULT_ID ? `피클 ${pid}(${paths(HOME, pid).session})` : pid ? '피클' : SERVICES[k].label
+  return [pre, `${what}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
 }
+// 설정 화면에서 QR 패스키 로그인을 마친 피클 다리를 바로 켠다(12-09)
+export async function connectPickle(id, opts) { return connect(pickleKey(id), opts) }
+export async function disconnectPickle(id) { remove(pickleKey(id)); return `피클 ${id} 연결을 뺐습니다.` }
 export function disconnect(k) {
   if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini'].includes(k) && !['claude', 'codex', 'gemini'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
+  const pid = keyId(k)
+  if (pid) { remove(k); return `피클 ${pid} 연결을 뺐습니다.` }
   if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, ' + Object.keys(TOOLS).join(', '))
   remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
 }
+// 피클 여러 개(12-09): 설정 맨 윗줄에 연결된 피클을 ID마다 하나씩 보여 준다
+function pickleStatus() {
+  let pr = {}; try { pr = JSON.parse(fs.readFileSync(path.join(HOME, 'profiles.json'), 'utf8')) } catch {}
+  return readPickles(HOME).map((p) => ({
+    id: p.id,
+    name: displayName(p, pr),
+    avatar: p.avatar || pr[`pickle:${p.id}`]?.avatar || (p.id === DEFAULT_ID ? pr.pickle?.avatar : null) || null,
+    connected: connected(HOME, p.id),
+    running: pickleRunning(HOME, p.id),
+    installed: installed(pickleKey(p.id)),
+    default: p.id === DEFAULT_ID,
+  }))
+}
 export async function statusData() {
-  const a = asideState(), h = await hello()
+  const a = asideState(), h = await hello(), pickles = pickleStatus()
+  const pkOn = pickles.some((p) => p.connected)
   return {
     server: { up: !!h, autostart: installed('server'), dir: DIR, version: h?.version || null },
-    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots'].map((k) => [k, { label: SERVICES[k].label, connected: installed(k), running: running(k),
-      ready: k === 'pickle' ? pickleLogged() : k === 'dots' ? dotsReady() : a.ok, need: k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pickleLogged() ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
+    pickles,
+    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots'].map((k) => [k, { label: SERVICES[k].label, connected: k === 'pickle' ? pickles.some((p) => p.installed || p.connected) : installed(k), running: k === 'pickle' ? pickles.some((p) => p.running) : running(k),
+      ready: k === 'pickle' ? pkOn : k === 'dots' ? dotsReady() : a.ok, need: k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pkOn ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
     tools: Object.fromEntries(Object.keys(TOOLS).map((k) => [k, { label: TOOLS[k].label, ...toolState(k) }])),
     node: process.versions.node, platform: process.platform, config: path.join(HOME, 'config.json'),
   }
 }
-export function uninstall() { for (const k of Object.keys(SERVICES)) remove(k); return `자동 실행을 모두 뺐습니다. 대화 기록과 설정은 ${HOME}에 남아 있습니다.` }
+export function uninstall() { for (const k of [...Object.keys(SERVICES), ...readPickles(HOME).map((p) => pickleKey(p.id))]) remove(k); return `자동 실행을 모두 뺐습니다. 대화 기록과 설정은 ${HOME}에 남아 있습니다.` }
 
 // ---- 터미널 ----
 // 설치(aigit setup) 끝에 한 번만: GitHub 별을 눌러 줄지 묻는다. 「y」일 때만 누른다(12-02)
@@ -257,6 +300,7 @@ export async function run(a) {
       const s = await statusData()
       say(`대화방 서버: ${s.server.up ? '켜짐' : '꺼짐'}${s.server.autostart ? ' · 자동 실행 등록됨' : ''} · 프로그램 위치 ${s.server.dir}`)
       for (const x of Object.values(s.agents)) say(`${x.label}: ${x.connected ? '연결됨' : '연결 안 됨'} · ${x.running ? '돌고 있음' : '멈춤'}${x.why ? ' · ' + x.why : x.need === 'login' ? ' · 로그인 필요' : ''}`)
+      for (const p of s.pickles || []) say(`  피클 ${p.name} (${p.id}): ${p.connected ? '로그인됨' : '로그인 안 됨'} · ${p.running ? '돌고 있음' : '멈춤'}${p.installed ? '' : ' · 자동 실행 없음'}`)
       for (const x of Object.values(s.tools)) say(`${x.label}: ${x.connected ? '연결됨' : x.found ? '연결 안 됨' : '설치 안 됨'}`)
       return say(`Node ${s.node} · 설정 ${s.config}`)
     }
