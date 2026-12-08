@@ -29,7 +29,8 @@ export function paths(home = HOME, id = DEFAULT_ID) {
 export const sessionPath = (home, id) => paths(home, id).session
 export const connected = (home = HOME, id = DEFAULT_ID) => fs.existsSync(paths(home, id).session)
 
-export const alive = (pid) => { try { process.kill(Number(pid), 0); return true } catch (e) { return e.code === 'EPERM' } }
+// 존재 확인. 맥·리눅스는 EPERM, 윈도우는 EACCES(권한이 달라 핸들을 못 열어도 프로세스는 있음)도 「살아 있음」으로 본다
+export const alive = (pid) => { try { process.kill(Number(pid), 0); return true } catch (e) { return e.code === 'EPERM' || e.code === 'EACCES' } }
 export function running(home = HOME, id = DEFAULT_ID) {
   try { return alive(Number(fs.readFileSync(paths(home, id).pid, 'utf8').trim())) } catch { return false }
 }

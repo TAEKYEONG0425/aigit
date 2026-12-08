@@ -13,8 +13,15 @@ import { ownerName } from './settings.mjs'
 import { paths, validId, DEFAULT_ID } from './pickles.mjs'
 
 // 피클 ID(12-09): 계정마다 다리를 하나씩 띄운다. --id <id> 또는 PICKLE_ID. 없으면 옛 기본 연결('pickle')
-const argvId = (() => { const i = process.argv.indexOf('--id'); return i > 0 ? process.argv[i + 1] : process.env.PICKLE_ID || '' })()
-const ID = validId(argvId) ? argvId : DEFAULT_ID
+// 잘못된 --id를 조용히 기본 피클로 떨어뜨리지 않는다(그러면 첫 피클 자리·pid를 두고 다투며 바로 멈춘다)
+const argvId = (() => {
+  const eq = process.argv.find((a) => a.startsWith('--id='))
+  if (eq) return eq.slice('--id='.length)
+  const i = process.argv.indexOf('--id')
+  return i > 0 ? process.argv[i + 1] || '' : process.env.PICKLE_ID || ''
+})()
+if (argvId && !validId(argvId)) { console.error(`피클 id가 올바르지 않습니다: ${argvId} (a-z0-9_- 3~32자)`); process.exit(2) }
+const ID = argvId || DEFAULT_ID
 const HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk')
 const PF = paths(HOME, ID)
 const SESSION = PF.session   // {login_session_token}. 0600. 데스크톱 앱 세션 파일을 가리키지 않는다. 피클 ID마다 따로
@@ -398,7 +405,7 @@ async function run() {
   lastFree = lastSeq; bootSeq = lastSeq
   const back = Number(process.env.PICKLE_BACKFILL || 0)   // 다리가 놓친 혼잣말을 되살릴 때만(최근 30분 안의 글만, 카드는 다시 올리지 않음)
   if (back > 0) { lastSeq = Math.max(0, lastSeq - back); lastFree = lastSeq; log('놓친 글 되살리기', `${back}개 앞부터`) }
-  log('피클 다리 시작', ID === DEFAULT_ID ? '' : `피클 ${ID}`, `방 ${ROOM}`)
+  log('피클 다리 시작', ID === DEFAULT_ID ? '' : `피클 ${ID}`, `pid ${process.pid}`, `방 ${ROOM}`)
   // 피클 앱에서 정한 캐릭터 이름·얼굴을 대화방 화면에 쓴다(12-01). 30분마다 다시 읽는다
   const prof = async () => { try { const ch = await pc.getCharacter(); let b64; if (ch.avatar_url) { const r = await fetch(ch.avatar_url); if (r.ok) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-av-')), f = path.join(dir, 'a'); try { fs.writeFileSync(f, Buffer.from(await r.arrayBuffer())); execFileSync('/usr/bin/sips', ['-Z', '256', '-s', 'format', 'jpeg', f, '--out', f + '.jpg'], { stdio: 'ignore' }); b64 = fs.readFileSync(f + '.jpg').toString('base64') } finally { fs.rmSync(dir, { recursive: true, force: true }) } } } await api('POST', '/api/pickle/profile', { body: { id: ID, name: ch.name, b64, ext: 'jpg' } }); log('피클 이름·얼굴 올림', ch.name, b64 ? '얼굴 있음' : '얼굴 없음') } catch (e) { log('피클 이름·얼굴 못 읽음', e.message) } }
   prof(); setInterval(prof, 30 * 60e3)
