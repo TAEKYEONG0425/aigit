@@ -422,8 +422,10 @@ http.createServer(async (q, s) => {
           if (!gShape(key)) throw bad('API 키 형식이 올바르지 않습니다(AIza… 로 시작하는 키를 넣어 주세요)')
           const models = await gVerify(key, { signal: AbortSignal.timeout(15000) })   // 저장 전에 이 키로 대화 모델을 쓸 수 있는지 확인(원문은 어디에도 적지 않는다)
           const want = String(body.model || '').trim()
-          if (want && !models.includes(want)) throw bad(`이 키로 쓸 수 없는 모델입니다: ${want}(쓸 수 있는 모델: ${models.slice(0, 5).join(', ')})`)   // 허용 목록에 없는 모델이면 키를 저장하지 않고 400
-          const model = want ? gSaveModel(want, HOME) : gModel(HOME)
+          if (want && !models.includes(want)) throw bad(`이 키로 쓸 수 없는 모델입니다: ${want}(쓸 수 있는 모델: ${models.slice(0, 5).join(', ')})`)   // 사용자가 명시한 모델이 허용 목록에 없으면 키를 저장하지 않고 400
+          // model을 보내지 않았으면 기본값(또는 이전에 저장한 모델)을 쓰되, 이 키의 목록에 없으면 models[0]으로 폴백해 저장한다(12-09 보완: 기본 모델이 이 키로 안 되는 경우 키만 넣어도 설정이 막히지 않게)
+          const keep = gModel(HOME)   // model을 보내지 않았을 때 쓸 모델: 기본값이거나 이전에 저장한 모델
+          const model = gSaveModel(want || (models.includes(keep) ? keep : models[0]), HOME)   // 그 모델이 이 키의 목록에 없으면 목록 첫 모델로 폴백해 저장
           gSaveModels(models, HOME)   // 설정 화면이 키를 다시 넣지 않고도 모델을 고를 수 있게 목록을 같이 둔다
           const hint = gSave(key, HOME)
           let autostart = false, note = ''

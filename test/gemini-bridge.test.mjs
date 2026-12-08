@@ -91,7 +91,7 @@ test('시간 초과·연결 실패는 한국어 문장으로 바꾼다(영문 ab
 })
 
 // 가짜 Gemini: 주소·머리글·본문을 기록하고 정해진 답을 준다
-function fakeGemini({ status = 200, body = null } = {}) {
+function fakeGemini({ status = 200, body = null, names = listFromServer() } = {}) {   // names: 이 키로 쓸 수 있다고 알려 줄 대화 모델(요청 때마다 읽는다)
   const seen = []
   const srv = http.createServer(async (q, s) => {
     let raw = ''; for await (const d of q) raw += d
@@ -101,8 +101,7 @@ function fakeGemini({ status = 200, body = null } = {}) {
     if (j.key !== KEY) { s.statusCode = 400; return s.end(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } })) }   // 가짜 서버도 키를 본다(엉뚱한 키는 거절)
     if (status !== 200) { s.statusCode = status; return s.end(JSON.stringify(body || { error: { code: status, message: 'API key not valid. Please pass a valid API key.' } })) }
     if (q.method === 'GET' && q.url.startsWith('/v1beta/models')) return s.end(JSON.stringify({ models: [
-      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent', 'countTokens'] },
-      { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+      ...names.map((n) => ({ name: 'models/' + n, supportedGenerationMethods: ['generateContent'] })),
       { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] },
     ] }))
     s.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: '제미나이 답: 안녕하세요, Gemini입니다.' }] }, finishReason: 'STOP' }] }))
@@ -309,6 +308,57 @@ test('설정·서버 연동: 키는 /api/setup에 원문으로 나오지 않고,
     assert.equal(off.j.connected, false)
   } finally {
     try { bridge?.kill() } catch {}
+    try { srv.kill() } catch {}
+    await new Promise((k) => fake.close(k))
+  }
+})
+
+test('키만 넣으면(model 생략) 기본·저장 모델이 이 키의 목록에 없을 때 models[0]으로 폴백해 저장한다', { timeout: 90000 }, async () => {
+  const H = tmp(), PORT = 48972
+  const names = ['gemini-3-pro-preview', 'gemini-3.1-pro-preview']   // 기본 모델(gemini-2.5-flash)을 주지 않는 키
+  const { srv: fake } = fakeGemini({ names })
+  await new Promise((k) => fake.listen(0, '127.0.0.1', k))
+  const env = { ...process.env, AGENTTALK_HOME: H, AGENTTALK_PORT: String(PORT), AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_NO_AUTOSTART: '1', AGENTTALK_LOCAL_PEERS: 'python', GEMINI_API: `http://127.0.0.1:${fake.address().port}/v1beta` }
+  const srv = spawn(process.execPath, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  try {
+    for (let i = 0; i < 60; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await sleep(100) } }
+    const tok = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const call = async (p, body, method) => {
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: method || (body ? 'POST' : 'GET'), headers: { 'x-agenttalk': tok, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+      return { status: r.status, j: await r.json().catch(() => ({})) }
+    }
+    const cfg = () => JSON.parse(fs.readFileSync(path.join(H, 'gemini.json'), 'utf8'))
+
+    // 1) model 생략 + 기본 모델이 목록에 없음 → models[0]으로 폴백해 저장(400으로 막히지 않는다)
+    const first = await call('setup/gemini/key', { key: KEY })
+    assert.equal(first.status, 200, JSON.stringify(first.j))
+    assert.equal(first.j.model, names[0], '목록에 없으면 models[0]으로 저장해야 함')
+    assert.equal(cfg().model, names[0])
+    assert.deepEqual(cfg().models, names.slice())
+    assert.equal((await call('setup/gemini')).j.model, names[0])
+    assert.equal(fs.readFileSync(path.join(H, 'gemini-api-key'), 'utf8'), KEY)
+
+    // 2) 목록에 있는 모델을 골라 두었으면, 다음에 model 없이 키를 다시 넣어도 그 모델을 그대로 둔다
+    const pick = await call('setup/gemini/key', { key: KEY, model: names[1] })
+    assert.equal(pick.status, 200, JSON.stringify(pick.j))
+    assert.equal(pick.j.model, names[1])
+    const again = await call('setup/gemini/key', { key: KEY })
+    assert.equal(again.j.model, names[1], '목록에 있으면 이전에 저장한 모델을 유지')
+    assert.equal(fs.readFileSync(path.join(H, 'gemini-api-key'), 'utf8'), KEY)
+
+    // 3) 목록이 다른 키로 바꿔 model 없이 넣으면 이전 모델이 없으므로 그 키의 models[0]
+    names.splice(0, names.length, 'gemini-3-flash-preview', 'gemini-2.5-pro')
+    const swapped = await call('setup/gemini/key', { key: KEY })
+    assert.equal(swapped.status, 200, JSON.stringify(swapped.j))
+    assert.equal(swapped.j.model, 'gemini-3-flash-preview')
+    assert.deepEqual(swapped.j.models, names.slice())
+
+    // 4) 사용자가 명시한 모델이 목록에 없으면 여전히 400이고, 저장된 모델은 바뀌지 않는다
+    const bad = await call('setup/gemini/key', { key: KEY, model: 'gemini-9' })
+    assert.equal(bad.status, 400)
+    assert.match(bad.j.error, /쓸 수 없는 모델/)
+    assert.equal(cfg().model, 'gemini-3-flash-preview', '거절된 요청은 저장된 모델을 바꾸지 않는다')
+  } finally {
     try { srv.kill() } catch {}
     await new Promise((k) => fake.close(k))
   }
