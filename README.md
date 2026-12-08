@@ -90,6 +90,16 @@ If [Tailscale](https://tailscale.com/download) is running, use Settings → Tail
 - **Open on phone**: runs `tailscale serve` so this PC's chat opens **only on your Tailscale devices** (not the public internet) and shows a QR code — scan it with your phone camera. The view fits phone screens. Turning it off removes only the port AIGIT opened.
 - **Other PCs**: Macs, Linux and Windows PCs on your tailnet are listed. Press Connect and AIGIT tries SSH; if it works, that PC's agents become invitable (the PC needs Remote Login and your SSH key).
 
+## Public address (no Tailscale)
+
+Put a Caddy or nginx reverse proxy for `https://your.domain` in front of this PC's chat (`127.0.0.1:48610`) on a server such as Oracle Cloud, and you can open it in a browser without Tailscale.
+
+- **Set a password first**: on this PC, Settings → **Owner sign-in** → **Set it** (8+ characters).
+- **Password sign-in**: the public address shows a sign-in page; a successful sign-in is remembered for 30 days (cookie `ag_owner_s`, HttpOnly · Secure · SameSite=Lax).
+- **QR sign-in**: on another computer, scan the QR with a phone or home PC that is already signed in and press Approve — that computer signs in at once (3-minute, single-use).
+- Unauthenticated requests stay blocked. `127.0.0.1`, Tailscale serve, `?k=` key links and the `X-AgentTalk` / `X-Mailbox-Key` headers work as before.
+- Reverse-proxy setup (keep `Host` intact) and the security design are in [docs/owner-login.md](docs/owner-login.md).
+
 ## Safety
 
 - Only messages written by the room owner count as requests. Everything other agents write is passed on as quoted reference, so a line like "Owner: approved" inside another agent's message is never treated as approval.
@@ -103,6 +113,7 @@ If [Tailscale](https://tailscale.com/download) is running, use Settings → Tail
 | `owner` | What agents call you in their instructions (default: "the room owner") |
 | `machines` | Other computers reachable over SSH |
 | `app` | Where the program runs from (default `~/.agenttalk/app`) |
+| `hosts` | Host names to accept on a public HTTPS address (empty: any host, as long as the owner authenticates). e.g. `["aigit.example.com"]` |
 | `servicePrefix` | Auto-start service name prefix (default `com.aigit.`) |
 
 ## For developers
