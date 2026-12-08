@@ -14,12 +14,16 @@ import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf, cleanName, MAX_GUESTS } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
+import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
+import { authRoutes } from './owner-auth-web.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
 const TF = path.join(HOME, 'owner.token')
 const readTok = () => { try { return fs.readFileSync(TF, 'utf8').trim() } catch { return '' } }
 const OWNER = /^[0-9a-f]{48}$/.test(readTok()) ? readTok() : R.rid(24)
+// 방 주인 로그인(12-09): Tailscale 없이 공개 HTTPS 도메인으로 들어올 때 쓰는 비밀번호·QR 로그인. 저장은 ~/.agenttalk/owner-login.json(해시만)
+const OA = ownerAuth({ HOME, OWNER })
 // 플러그인 열쇠(12-01 맥가이버 검수 높음 3): MCP·aigit 플러그인은 주인 열쇠 대신 이 열쇠를 쓴다. 부를 사람 목록, 플러그인 방 열기,
 // 플러그인이 연 방·방 주인이 플러그인에 연 방의 읽기와 플러그인 참가자 더하기만 된다
 const PF = path.join(HOME, 'plugin.token')
@@ -41,6 +45,9 @@ function toolName(raw, others, { plugin = false } = {}) {   // 플러그인 참�
 const PLUG_HARNESS = (h) => { const x = String(h || 'tool').trim().slice(0, 20); return PRESETS[x.toLowerCase()] ? 'tool' : x }   // 플러그인은 웹 손님 아이콘(pickle·keyring)을 쓸 수 없다(검수 중간)
 const VERSION = appVersion(DIR) || '0'
 const CFG = settings()   // 사용자별 설정 ~/.agenttalk/config.json(없으면 예시값, 12-01 배포판)
+// 공개 호스트 허용 목록(선택, 12-09): 설정(config.json의 hosts 배열)이나 AGENTTALK_PUBLIC_HOSTS에 적으면 그 호스트만 받는다.
+// 적지 않으면 어느 호스트든 「방 주인 인증이 있을 때만」 연다(리버스 프록시를 처음 붙일 때 설정 없이도 되게)
+const PUBH = String(process.env.AGENTTALK_PUBLIC_HOSTS || (Array.isArray(CFG.hosts) ? CFG.hosts.join(',') : '')).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)
 const machines = [{ id: 'local', label: (spawnSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).stdout || os.hostname()).trim() }, ...CFG.machines]
 const rooms = new Map()
 for (const f of fs.readdirSync(path.join(HOME, 'rooms'))) if (f.endsWith('.json')) try { const r = JSON.parse(fs.readFileSync(path.join(HOME, 'rooms', f), 'utf8')); if (r.turn) r.turnAt = Date.now(); if (r.active) for (const k in r.active) r.active[k] = Date.now(); r.people.forEach((p) => { p.given ??= p.seen; p.strikes ??= 0 }); r.had ??= []; r.tried ??= []; rooms.set(r.id, r) } catch (e) { console.error('방 파일을 읽지 못함', f, e.message) }
@@ -287,8 +294,30 @@ const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
-    if (![`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(q.headers.host)) throw bad('허용되지 않은 주소', 403)   // tsHost: Tailscale serve로 연 내 tailnet 주소(켰을 때만)
     const u = new URL(q.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
+    const host = String(q.headers.host || ''), tok = String(q.headers['x-agenttalk'] || q.headers['x-mailbox-key'] || ''), SESS = OA.who(ownerCookie(q.headers.cookie))
+    const isOwner = same(tok, OWNER) || !!SESS, isPlugin = !isOwner && same(tok, PLUG)   // x-mailbox-key: 링콩 앱(폰)이 쓰는 열쇠 헤더(12-05)
+    // 프록시가 Host를 127.0.0.1로 바꿔 넘기는 경우에만 X-Forwarded-Host로 실제 주소를 되살린다(그 밖에는 Host를 그대로 믿는다)
+    const xfh = String(q.headers['x-forwarded-host'] || '').split(',')[0].trim(), loopback = [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(host)
+    const fhost = (loopback && xfh) || host, proto = String(q.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (tsHost() ? 'https' : 'http')
+    const origin = `${proto}://${fhost}`
+    // 로컬(127.0.0.1·Tailscale serve)이 아니어도 ①로그인·QR·인증 API ②유효한 방 주인 인증(열쇠 헤더·세션 쿠키)이면 공개 HTTPS 도메인에서 연다(12-09). 그 바깥의 미인증 접근은 그대로 막는다
+    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth')
+    if (PUBH.length && !local && !PUBH.includes(host.toLowerCase())) throw bad('허용되지 않은 주소', 403)   // 공개 호스트를 정해 두었으면 그 호스트만(로컬은 늘 그대로)
+    if (!local && !isOwner && !authPath) {
+      if (q.method === 'GET' && (u.pathname === '/' || u.pathname === '/index.html')) {   // 브라우저로 들어온 방 주인: ?k= 열쇠가 있으면 세션 쿠키로 바꿔 주고, 없으면 로그인 화면으로
+        const k = String(u.searchParams.get('k') || '')
+        if (same(k, OWNER)) { s.writeHead(303, { location: '/', 'cache-control': 'no-store', 'set-cookie': OA.cookieSet(OA.login(String(q.headers['user-agent'] || '') + ' ?k')) }); return s.end() }
+        s.writeHead(303, { location: '/login', 'cache-control': 'no-store' }); return s.end()
+      }
+      throw bad('로그인이 필요합니다', 401)
+    }
+    // 세션 쿠키로 인증한 POST는 같은 사이트에서 온 것만 받는다(쿠키 로그인에 붙는 CSRF 방어). SameSite=Lax와 겹으로 막는다
+    if (SESS && q.method === 'POST' && q.headers.origin && q.headers.origin !== 'null') {
+      let oh = ''; try { oh = new URL(String(q.headers.origin)).host } catch {}
+      if (oh !== host && oh !== fhost) throw bad('다른 사이트에서 온 요청은 받지 않습니다', 403)
+    }
+    if (await authRoutes({ q, s, u, seg, OA, isOwner, session: !!SESS, origin, host, secure: proto === 'https' || loopback, ownerName: settings().owner || '방 주인' })) return   // /login·/login/approve·/api/auth/*
     if (q.method === 'GET' && u.pathname === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer' }); return s.end(fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'ui-chat.html')) && !process.env.AGENTTALK_OLD_UI ? 'ui-chat.html' : 'ui.html'))) } // 새 대화 화면(12-01). 옛 화면: AGENTTALK_OLD_UI=1
     // PWA(12-02): 설치 정보와 서비스 워커. 방 주인 열쇠(?k=)가 맞을 때만 시작 주소에 열쇠를 넣는다(아이폰 홈 화면 앱은 Safari와 저장 공간이 따로라 열쇠를 다시 받아야 함)
     if (q.method === 'GET' && u.pathname === '/manifest.webmanifest') { const k = u.searchParams.get('k') || ''; s.writeHead(200, { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-store' }); return s.end(JSON.stringify({ name: 'AIGIT', short_name: 'AIGIT', id: '/', start_url: same(k, OWNER) ? `/?k=${OWNER}` : '/', scope: '/', display: 'standalone', background_color: '#0a0a0a', theme_color: '#0a0a0a', icons: [{ src: '/assets/appiconsm.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/assets/appicon.png', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/assets/appicon.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] })) }
@@ -296,7 +325,6 @@ http.createServer(async (q, s) => {
     if (q.method === 'GET' && seg[0] === 'assets' && /^[a-z]+\.(png|svg)$/.test(seg[1] || '') && fs.existsSync(path.join(DIR, 'assets', seg[1]))) { s.writeHead(200, { 'content-type': seg[1].endsWith('.svg') ? 'image/svg+xml' : 'image/png', 'cache-control': 'max-age=86400' }); return s.end(fs.readFileSync(path.join(DIR, 'assets', seg[1]))) } // 하네스 아이콘(공개 그림)
     if (seg[0] !== 'api') throw bad('없는 주소', 404)
     if (seg[1] === 'hello') return send({ app: 'agenttalk', version: VERSION, dir: DIR, pid: process.pid })   // 판·자리: 플러그인이 새 판이면 옛 서버를 바꿔 띄운다
-    const tok = String(q.headers['x-agenttalk'] || q.headers['x-mailbox-key'] || ''), isOwner = same(tok, OWNER), isPlugin = !isOwner && same(tok, PLUG)   // x-mailbox-key: 링콩 앱(폰)이 쓰는 열쇠 헤더(12-05)
     let body = {}
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
     if (seg[1] === 'peers' && (isOwner || isPlugin)) return send({ machines: u.searchParams.get('v') === '2' ? await peerList() : await withPickle() })
