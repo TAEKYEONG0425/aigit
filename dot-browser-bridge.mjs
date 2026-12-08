@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { HOME, ownerName } from './settings.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
@@ -93,13 +93,22 @@ class CDP {
   close() { try { this.ws.close() } catch {} }
 }
 
+// 헤드리스 크로미움은 UA 끝에 「HeadlessChrome」이 붙어 chatgpt.com의 Cloudflare가 「Just a moment…」로 먼저 막는다(12-09 오라클에서 확인).
+// 실제 크롬과 같은 UA로 띄우면 같은 서버·같은 헤드리스에서도 본 화면이 그대로 뜬다. DOT_BROWSER_UA로 바꿀 수 있다
+const desktopUA = (bin) => {
+  if (process.env.DOT_BROWSER_UA) return process.env.DOT_BROWSER_UA
+  let major = '131'
+  try { const m = /(\d+)\.\d+\.\d+\.\d+/.exec(String(execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 5000 }))); if (m) major = m[1] } catch {}
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
+}
+
 async function launch({ headed = false } = {}) {
   const bin = chromePath()
   if (!bin) throw new Error('크로미움을 찾지 못했습니다. 서버에 설치해 주세요: sudo apt install -y chromium-browser (또는 google-chrome). 설치한 곳이 다르면 DOT_BROWSER_CHROME=/경로/chrome 으로 알려 주세요.')
   if (headed && !process.env.DISPLAY) throw new Error('화면(DISPLAY)이 없습니다. Xvfb+VNC로 열거나(Xvfb :99 & DISPLAY=:99 x11vnc …), 화면 없는 서버에서는 import-session으로 쿠키를 넣어 주세요.')
   ensureProfile()
   const args = [`--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', '--window-size=1280,900', 'about:blank']
-  if (!headed) args.unshift('--headless=new')
+  if (!headed) { args.unshift('--headless=new'); args.push('--user-agent=' + desktopUA(bin)) }
   if (typeof process.getuid === 'function' && process.getuid() === 0) args.unshift('--no-sandbox')   // 오라클 기본 계정이 root면 샌드박스를 못 쓴다
   const proc = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] })
   let buf = ''
@@ -116,6 +125,7 @@ async function launch({ headed = false } = {}) {
   const cdp = await CDP.open(wsUrl)
   return {
     cdp, proc, headed,
+    kill() { try { proc.kill('SIGKILL') } catch {} },   // 멈출 때 크로미움을 남기지 않는다(프로필 잠금·메모리)
     async close() {
       try { await Promise.race([cdp.send('Browser.close'), sleep(3000)]) } catch {}   // 쿠키를 프로필에 확실히 쓴 뒤 닫는다
       cdp.close()
@@ -354,7 +364,11 @@ async function run() {
   try { const old = Number(fs.readFileSync(LOCK, 'utf8')); if (old && old !== process.pid) { process.kill(old, 0); throw new Error(`이미 돌고 있습니다(pid ${old})`) } } catch (e) { if (e.message.startsWith('이미')) throw e }
   fs.writeFileSync(LOCK, String(process.pid), { mode: 0o600 })
   process.on('exit', () => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.unlinkSync(LOCK) } catch {} })
-  for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { try { browserRef?.close() } catch {}; process.exit(0) })
+  for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => {   // 멈추라고 하면 크로미움을 실제로 닫고(쿠키를 프로필에 쓴 뒤) 끝낸다. 안 기다리면 크로미움이 남는다
+    const b = browserRef; browserRef = null
+    const t = setTimeout(() => process.exit(0), 6000); t.unref?.()
+    Promise.resolve(b ? b.close() : null).catch(() => {}).finally(() => process.exit(0))
+  })
   log('닷 브라우저 다리 시작', FAKE ? '(시험 모드)' : URL, PROFILE)
   await pageOrReopen().catch((e) => { log('브라우저를 열지 못함', e.message); setState('login_required') })   // 처음 한 번은 프로필을 열고 로그인 상태를 확인한다
   setInterval(() => {   // 차례가 없을 때도 가끔 로그인 상태를 본다(만료되면 방에 안내)
