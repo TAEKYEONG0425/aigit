@@ -14,6 +14,7 @@ import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf, cleanName, MAX_GUESTS } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
+import { readKey as gKey, maskKey as gMask, readModel as gModel, keyShape as gShape, saveKey as gSave, saveModel as gSaveModel, clearKey as gClear, verifyKey as gVerify, DEFAULT_MODEL as GEMINI_DEFAULT } from './gemini-bridge.mjs'   // 제미나이 API(12-09): 키는 파일(0600)에만 두고 화면·응답에는 끝 4자만
 import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
 import { authRoutes } from './owner-auth-web.mjs'
 import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
@@ -96,7 +97,7 @@ async function peerList() { // PC별로: 이 PC = Claude 세션 + 오르카 + �
   const [base, orca] = await Promise.all([peerCache.list ? Promise.resolve(peerCache.list) : refreshPeers(), orcaSessions()])
   if (Date.now() - peerCache.at > 12000) refreshPeers()
   const l = base.map((m) => ({ ...m, sessions: [...m.sessions] }))
-  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions, ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...dotbMachine().sessions.map((x) => ({ ...x, mux: 'Dots', harness: 'dots', machine: DOTB })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
+  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions, ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...dotbMachine().sessions.map((x) => ({ ...x, mux: 'Dots', harness: 'dots', machine: DOTB })), ...geminiMachine().sessions.map((x) => ({ ...x, key: 'gemini:' + x.name, mux: 'Gemini API', harness: 'gemini', machine: GEMINI })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
   return l
 }
 const tunnels = new Map(), tried = new Map()
@@ -215,13 +216,17 @@ const dotbMachine = () => {
   const st = dotbState(), on = st?.status === 'ready' || Date.now() - dotbSeen < 35000
   return { id: DOTB, label: 'Dots (브라우저)', error: null, sessions: on ? [{ key: 'dotb', name: `${st?.name || '닷'} - Dot 브라우저`, status: Date.now() - dotbSeen < 35000 ? 'idle' : 'resting', program: true, harness: 'dots', mux: 'Dots', machine: DOTB, dotState: st?.status || null }] : [] }
 }
+// 제미나이 API(12-09): API 키만 있으면 초대 목록에 뜨는 프로그램 참가자. 다리(gemini-bridge.mjs)가 /api/gemini_api로 자리를 받아 차례마다 REST로 답한다.
+// 키는 HOME/gemini-api-key(0600)에 있고, 여기서는 있는지·끝 4자만 본다(원문을 화면·응답·기록으로 내보내지 않는다). 도구 다리의 Gemini CLI(harness 'gemini')와는 다른 연결이라 id를 gemini_api로 구분한다
+const GEMINI = 'gemini_api'; let geminiSeen = 0
+const geminiMachine = () => ({ id: GEMINI, label: 'Gemini API', error: null, sessions: gKey(HOME) ? [{ name: 'Gemini - ' + gModel(HOME), status: Date.now() - geminiSeen < 35000 ? 'idle' : 'resting', program: true }] : [] })
 const WEB = 'web', WEBS = webStore(HOME)   // 웹 연결(12-02): 공개 https 화면에 로그인해 쓰는 에이전트(피클의 「내가 쓰는 서비스 연결」). 초대하면 아무 때나 말하는 참가자(tool, mux 웹 연결)로 들어간다
 const webMachine = () => { const c = WEBS.read(); return { id: WEB, label: '웹 연결', error: null, sessions: c.on ? WEBS.guests().map((g) => ({ name: g.name, key: 'web:' + g.id, harness: g.id, mux: WEB_MUX, status: 'idle', program: true })) : [] } }
 // 초대에서 고른 웹 손님(key web:<id>, 옛 web:guest는 피클). 웹 연결이 켜져 있고 비밀번호가 있는 손님만
 const webGuest = (key) => { const id = String(key || '').replace(/^web:/, '').replace(/^guest$/, 'pickle'); const g = WEBS.read().on && WEBS.guests().find((x) => x.id === id); if (!g) throw bad('웹 연결이 꺼져 있거나 없는 손님입니다'); return g }
 const TOOL = 'toolrun'; let toolSeen = 0, toolList = []   // 도구 다리(12-02): Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 그 도구를 돌린다
 const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: Date.now() - toolSeen < 60000 ? toolList.map((x) => ({ name: x.name, tool: x.tool, harness: x.harness, status: 'idle', program: true })) : [] })
-const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB])
+const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB, GEMINI])
 // 피클·뮤즈의 이름과 아바타: 다리가 앱에서 읽어 올려 주고, 화면이 그걸 쓴다
 const PROF = path.join(HOME, 'profiles.json')
 const profiles = () => { try { return JSON.parse(fs.readFileSync(PROF, 'utf8')) } catch { return {} } }
@@ -408,6 +413,30 @@ http.createServer(async (q, s) => {
         if (q.method === 'POST' && seg[2] === 'autostart') return send({ ok: true, msg: await S.setup({ inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'connect') return send({ ok: true, msg: await S.connect(name, { inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'disconnect') return send({ ok: true, msg: S.disconnect(name) })
+        if (q.method === 'GET' && seg[2] === 'gemini' && !seg[3]) { // 제미나이 API 상태: 키는 있는지·끝 4자만(원문은 응답에 넣지 않는다)
+          const k = gKey(HOME)
+          return send({ connected: S.installed(GEMINI), running: S.running(GEMINI), keySet: !!k, keyHint: gMask(k), model: gModel(HOME), defaultModel: GEMINI_DEFAULT })
+        }
+        if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'key') { // {key, model?} → models 조회로 키 확인 → 0600 저장 → 다리 기동
+          const key = String(body.key || '').trim()
+          if (!gShape(key)) throw bad('API 키 형식이 올바르지 않습니다(AIza… 로 시작하는 키를 넣어 주세요)')
+          const models = await gVerify(key, { signal: AbortSignal.timeout(15000) })   // 저장 전에 이 키로 대화 모델을 쓸 수 있는지 확인(원문은 어디에도 적지 않는다)
+          const model = body.model ? gSaveModel(String(body.model), HOME) : gModel(HOME)   // 모델 이름이 틀리면 키를 저장하기 전에 실패한다
+          const hint = gSave(key, HOME)
+          let autostart = false, note = ''
+          try { await S.connect(GEMINI, { inServer: true }); autostart = S.installed(GEMINI) } catch (e) { note = `키는 저장했습니다. 다리 자동 실행은 등록하지 못했습니다: ${e.message}` }   // 자동 실행이 없는 환경(시험·컨테이너)에서도 키는 남는다
+          peerCache.at = 0
+          return send({ ok: true, keySet: true, keyHint: hint, model, models: models.slice(0, 20), autostart, note })
+        }
+        if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'disconnect') { // 다리만 끄기(키는 남김)
+          S.disconnect(GEMINI); peerCache.at = 0
+          return send({ ok: true, keySet: !!gKey(HOME), connected: S.installed(GEMINI), running: S.running(GEMINI) })
+        }
+        if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'forget') { // 저장한 키도 지우기
+          gClear(HOME); try { S.disconnect(GEMINI) } catch {}
+          peerCache.at = 0
+          return send({ ok: true, keySet: false, connected: false, running: false })
+        }
         if (q.method === 'POST' && seg[2] === 'dots' && seg[3] === 'token') { // 닷츠 1: 슬랙 사용자 토큰 확인 → 앱(봇)과의 DM 목록. 토큰은 메모리에만 두고, 고르면 0600 파일로
           const { slackDms } = await import('./dots-bridge.mjs'); const token = String(body.token || '').trim()
           if (!/^xox[pb]-/.test(token)) throw bad('슬랙 토큰(xoxp-…)을 넣어 주세요')
@@ -478,6 +507,10 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'dot-browser' && isOwner) { // 닷 브라우저 다리(dot-browser-bridge.mjs): 맡을 자리
       dotbSeen = Date.now()
       return send({ seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === DOTB && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, code: `${PORT}.${r.id}.${p.token}` }))) })
+    }
+    if (seg[1] === GEMINI && isOwner) { // 제미나이 API 다리: 맡을 자리(혼자 있는 방인지도 함께). 부를 때마다 다리가 살아 있다고 본다
+      geminiSeen = Date.now()
+      return send({ model: gModel(HOME), keyHint: gMask(gKey(HOME)), seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === GEMINI && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, solo: !r.archived && r.people.filter((x) => x.state !== 'left').length === 1, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === TOOL && isOwner) { // 도구 다리: 돌릴 수 있는 도구를 올리고(POST), 맡을 자리를 받아 간다
       toolSeen = Date.now()
@@ -551,7 +584,7 @@ http.createServer(async (q, s) => {
           const name = toolName(w.name, picked, { plugin: true })
           if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: PLUG_HARNESS(w.harness), mux: '플러그인' }); continue }
           const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
-          if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
+          if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB, GEMINI ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
           if (x.machine === PICKLE && picked.some((y) => nrm(y.name) === nrm(x.name) || nrm(sh(y.name)) === nrm(sh(x.name)))) throw bad(`이미 고른 참가자와 같은 이름입니다: ${x.name}`)   // @부르기 혼선(12-09)
           if (!picked.some((y) => y.machine === x.machine && y.key === x.key)) picked.push({ key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux, ...(x.machine === PICKLE ? { pickleId: x.id } : {}) })
         }
@@ -658,7 +691,7 @@ http.createServer(async (q, s) => {
         if (w.machine === WEB) { if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403); const g = webGuest(w.key); const back = r.people.find((x) => guestOf(x) === g.id); const clash = r.people.find((x) => x.state !== 'left' && guestOf(x) !== g.id && (x.name === (back?.name || g.name) || sh(x.name) === sh(g.name))); if (clash) throw bad(`방에 같은 이름의 다른 참가자가 있어 손님을 넣지 못합니다: ${g.name}`); const p = R.chatAdd(r, { key: 'tool:' + (back?.name || g.name), name: back?.name || g.name, machine: 'tool', harness: g.id, mux: WEB_MUX }, (x) => guestOf(x) === g.id); if (p) added.push(p); continue }
         if (w.machine === 'tool') { const name = toolName(w.name, r.people, { plugin: true }); const p = R.chatAdd(r, { key: 'tool:' + name, name, machine: 'tool', harness: PLUG_HARNESS(w.harness), mux: '플러그인' }, (x) => x.mux !== WEB_MUX); if (p) added.push(p); continue }
         const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
-        if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
+        if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB, GEMINI ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
         if (x.machine === PICKLE && r.people.some((y) => y.state !== 'left' && nrm(sh(y.name)) === nrm(sh(x.name)))) throw bad(`방에 같은 이름의 참가자가 있습니다: ${x.name}`)   // @부르기 혼선(12-09)
         const p = R.chatAdd(r, { key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux, pickleId: x.machine === PICKLE ? x.id : null })
         if (p) added.push(p)

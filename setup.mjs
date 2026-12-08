@@ -1,6 +1,6 @@
 // 에이지트 설치·연결(12-01 배포판). 터미널 명령(aigit setup …)과 화면(설정 패널, 서버의 /api/setup)이 같은 함수를 쓴다.
 //   aigit setup               서버를 로그인할 때 자동으로 뜨게 등록하고 지금 띄운다(설정 파일이 없으면 만든다)
-//   aigit connect <이름>       muse | aside | pickle | dots | dotbrowser — 준비물을 확인하고(로그인 등) 그 다리를 자동 실행에 등록한다
+//   aigit connect <이름>       muse | aside | pickle | dots | dotbrowser | gemini_api — 준비물을 확인하고(로그인·API 키 등) 그 다리를 자동 실행에 등록한다
 //                             피클을 여럿 연결했으면 pickle:<id> 로 그 피클 다리만 켜고 끈다(12-09)
 //                             claude | codex | antigravity | gemini | cursor | kimi — 그 도구에 에이지트 MCP를 붙인다
 //   aigit disconnect <이름>    그 다리·도구만 뺀다(기록·로그인은 남긴다)
@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { DIR, HOME, settings } from './settings.mjs'
+import { readKey, readModel, maskKey } from './gemini-bridge.mjs'   // 제미나이 API 키·모델 읽기(다리 코드는 부를 때만 돌아간다)
 import { DEFAULT_ID, validId, paths, readPickles, connected, running as pickleRunning, displayName } from './pickles.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
@@ -26,12 +27,14 @@ export const SERVICES = {
   pickle: { file: 'pickle-bridge.mjs', args: ['run'], label: '피클' },
   dots: { file: 'dots-bridge.mjs', args: ['run'], label: 'Dots' },
   dotbrowser: { file: 'dot-browser-bridge.mjs', args: ['run'], label: 'Dots (브라우저)' },   // 오라클 서버의 크로미움 프로필로 24시간 붙는 닷(12-09)
+  gemini_api: { file: 'gemini-bridge.mjs', args: ['run'], label: 'Gemini API' },   // 제미나이 API(12-09): API 키만 넣으면 초대 목록에 뜨는 참가자
   toolbridge: { file: 'tool-bridge.mjs', args: ['run'], label: '도구 다리' },   // Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 돌린다(12-02)
 }
 const prefix = () => settings().servicePrefix || 'com.aigit.'   // 서비스 이름 앞부분(만든 사람 PC는 옛 이름 com.lean.agenttalk- 를 설정으로 씀)
 // 서비스 키: 'pickle'은 옛 단일 피클, 'pickle:<id>'는 피클 ID 하나(12-09). ID마다 자동 실행을 따로 등록한다
 const pickleKey = (id) => 'pickle:' + id
 const keyId = (k) => (typeof k === 'string' && k.startsWith('pickle:') ? k.slice(7) : null)
+const GEMINI = 'gemini_api'   // 제미나이 API 연결의 설정 이름(도구 다리의 Gemini CLI와 구분한다)
 const svcOf = (k) => {
   if (SERVICES[k]) return SERVICES[k]
   const id = keyId(k)
@@ -42,6 +45,7 @@ const need = (k) => { const s = svcOf(k); if (!s) throw new Error(`모르는 연
 const fileBase = (k) => {
   if (k === 'server') return 'server'
   if (k === 'pickle') return 'pickle-bridge'
+  if (k === GEMINI) return 'gemini-bridge'   // 다리 자신이 쓰는 pid·기록 파일과 같은 이름
   const id = keyId(k)
   if (id) return id === DEFAULT_ID ? 'pickle-bridge' : 'pickle-bridge-' + id
   return k + '-bridge'
@@ -74,6 +78,7 @@ export const dotsReady = () => { try { return !!JSON.parse(fs.readFileSync(path.
 // 닷 브라우저(12-09): 다리(dot-browser-bridge.mjs)가 남긴 로그인 상태만 읽는다(쿠키 값은 그 파일에 없다)
 export const dotBrowserState = () => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'dot-browser', 'state.json'), 'utf8')) } catch { return null } }
 const dotbReady = () => dotBrowserState()?.status === 'ready'
+export const geminiReady = () => !!readKey(HOME)   // Gemini API 키가 파일(0600)에 있으면 준비됨. 원문은 읽어서 쓰지 않는다
 
 // ---- 자동 실행 등록 ----
 const envPath = () => [...new Set([path.dirname(NODE), asideState().bin ? path.dirname(asideState().bin) : '', ...(WIN ? [...WIN_DIRS(), process.env.PATH || ''] : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].filter((d) => d && d !== '.'))].join(path.delimiter)   // 검수 낮음 1: 현재 폴더(.)는 넣지 않음
@@ -85,6 +90,7 @@ const vbsPath = (k) => path.join(startupDir(), `${label(k)}.vbs`)
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const sd = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`   // systemd 값(검수 낮음 2)
 function install(k) {
+  if (process.env.AGENTTALK_NO_AUTOSTART) throw new Error('자동 실행 등록을 하지 않는 환경입니다(AGENTTALK_NO_AUTOSTART)')   // 시험·컨테이너: 시스템에 아무것도 등록하지 않는다
   const s = need(k), argv = [NODE, path.join(DIR, s.file), ...s.args], log = path.join(HOME, `${fileBase(k)}.out`)
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
   if (MAC) {
@@ -123,6 +129,7 @@ function install(k) {
   }
 }
 function remove(k, { keepFile = false } = {}) {
+  if (process.env.AGENTTALK_NO_AUTOSTART) return
   if (MAC) { spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' }); fs.rmSync(plistPath(k), { force: true }) }
   else if (WIN) {
     const id = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null)
@@ -132,7 +139,7 @@ function remove(k, { keepFile = false } = {}) {
   } else { spawnSync('systemctl', ['--user', 'disable', '--now', label(k)], { stdio: 'ignore' }); fs.rmSync(unitPath(k), { force: true }) }
 }
 export function installed(k) { return !!svcOf(k) && fs.existsSync(MAC ? plistPath(k) : WIN ? vbsPath(k) : unitPath(k)) }
-const running = (k) => { const id = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null); if (id) return pickleRunning(HOME, id); const f = path.join(HOME, `${fileBase(k)}.pid`); try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); return true } catch { return false } }
+export const running = (k) => { const id = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null); if (id) return pickleRunning(HOME, id); const f = path.join(HOME, `${fileBase(k)}.pid`); try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); return true } catch { return false } }
 export async function hello() { try { const r = await fetch(`http://127.0.0.1:${PORT}/api/hello`, { signal: AbortSignal.timeout(2000) }); const j = await r.json(); return j.app === 'agenttalk' ? j : null } catch { return null } }
 const serverUp = async () => !!(await hello())
 async function waitServer() { for (let i = 0; i < 60; i++) { if (await serverUp()) return true; await new Promise((k) => setTimeout(k, 250)) } return false }
@@ -153,7 +160,7 @@ export function restartAll() {
   else spawn(c[0], c.slice(1), { detached: true, stdio: 'ignore' }).unref()
 }
 export function restartBridges() {
-  const keys = ['muse', 'aside', 'pickle', 'dots', 'dotbrowser', 'toolbridge', ...readPickles(HOME).map((p) => (p.id === DEFAULT_ID ? 'pickle' : pickleKey(p.id)))]
+  const keys = ['muse', 'aside', 'pickle', 'dots', 'dotbrowser', GEMINI, 'toolbridge', ...readPickles(HOME).map((p) => (p.id === DEFAULT_ID ? 'pickle' : pickleKey(p.id)))]
   for (const k of [...new Set(keys)]) {
     if (!installed(k)) continue
     if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
@@ -231,7 +238,7 @@ export async function connect(k, { inServer = false, interactive = false } = {})
     if (['claude', 'codex', 'gemini'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
     return msg }
   const pid = keyId(k) || (k === 'pickle' ? DEFAULT_ID : null)
-  if (!svcOf(k) || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, dots, dotbrowser, ${Object.keys(TOOLS).join(', ')}`)
+  if (!svcOf(k) || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, dots, dotbrowser, gemini_api, ${Object.keys(TOOLS).join(', ')}`)
   const pre = installed('server') ? '' : await setup({ inServer })
   if (k === 'muse' || k === 'aside') { const a = asideState(); if (!a.ok) throw new Error(a.why) }
   if (k === 'dots' && !dotsReady()) throw new Error('설정 화면의 Dots에서 슬랙 토큰을 넣고 닷과의 DM을 먼저 골라 주세요.')
@@ -239,6 +246,7 @@ export async function connect(k, { inServer = false, interactive = false } = {})
     const st = dotBrowserState()
     throw new Error(st?.status === 'cloudflare' ? '닷 브라우저가 Cloudflare 확인에 막혀 있습니다. 서버에서 `node dot-browser-bridge.mjs login`으로 한 번 열어 주세요.' : '닷 브라우저 로그인이 먼저 필요합니다. 서버에서 `node dot-browser-bridge.mjs login`(Xvfb·VNC) 또는 `node dot-browser-bridge.mjs import-session <쿠키.json>`을 먼저 해 주세요.')
   }
+  if (k === GEMINI && !geminiReady()) throw new Error('설정 화면의 Gemini API에 API 키를 먼저 넣어 주세요.')
   if (pid) {
     if (!nodeOk()) throw new Error(`피클 연결에는 Node 22.18 이상이 필요합니다(지금 ${process.versions.node}).`)
     if (!pickleLogged(pid)) {
@@ -258,7 +266,12 @@ export function disconnect(k) {
   if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini'].includes(k) && !['claude', 'codex', 'gemini'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
   const pid = keyId(k)
   if (pid) { remove(k); return `피클 ${pid} 연결을 뺐습니다.` }
-  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, ' + Object.keys(TOOLS).join(', '))
+  if (k === GEMINI) {   // 다리만 뺀다: 저장한 키는 남겨 두고, 돌고 있으면 멈춘다
+    remove(k)
+    try { const p = Number(fs.readFileSync(path.join(HOME, 'gemini-bridge.pid'), 'utf8')); if (p) process.kill(p, 'SIGTERM') } catch {}
+    return 'Gemini API 연결을 뺐습니다(저장한 키는 남겨 두었습니다).'
+  }
+  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, dots, gemini_api, ' + Object.keys(TOOLS).join(', '))
   remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
 }
 // 피클 여러 개(12-09): 설정 맨 윗줄에 연결된 피클을 ID마다 하나씩 보여 준다
@@ -276,7 +289,7 @@ function pickleStatus() {
 }
 export async function statusData() {
   const a = asideState(), h = await hello(), pickles = pickleStatus(), db = dotBrowserState()
-  const pkOn = pickles.some((p) => p.connected)
+  const pkOn = pickles.some((p) => p.connected), gk = geminiReady()
   const row = (k) => {
     if (k === 'dotbrowser') {   // 닷 브라우저: 크로미움 프로필에 로그인이 있어야 돌 수 있다(설정 화면이 재로그인 안내를 보여 준다)
       const st = db?.status
@@ -284,13 +297,15 @@ export async function statusData() {
         need: st === 'ready' ? null : 'login',
         why: st === 'ready' ? null : st === 'cloudflare' ? 'Cloudflare 확인이 필요합니다. 서버에서 login으로 한 번 열어 주세요.' : '크로미움 프로필에 로그인이 없습니다. 서버에서 login 또는 import-session으로 넣어 주세요.' }
     }
+    if (k === GEMINI) return { label: SERVICES[k].label, connected: installed(k), running: running(k), ready: gk, need: gk ? null : 'key', why: gk ? null : 'Gemini API 키를 넣어 주세요(Google AI Studio에서 발급).' }
     return { label: SERVICES[k].label, connected: k === 'pickle' ? pickles.some((p) => p.installed || p.connected) : installed(k), running: k === 'pickle' ? pickles.some((p) => p.running) : running(k),
       ready: k === 'pickle' ? pkOn : k === 'dots' ? dotsReady() : a.ok, need: k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pkOn ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }
   }
   return {
     server: { up: !!h, autostart: installed('server'), dir: DIR, version: h?.version || null },
     pickles,
-    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots', 'dotbrowser'].map((k) => [k, row(k)])),
+    gemini: { keySet: gk, keyHint: gk ? maskKey(readKey(HOME)) : null, model: readModel(HOME), connected: installed(GEMINI), running: running(GEMINI) },   // 키 원문은 내보내지 않는다(끝 4자만)
+    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots', 'dotbrowser', GEMINI].map((k) => [k, row(k)])),
     tools: Object.fromEntries(Object.keys(TOOLS).map((k) => [k, { label: TOOLS[k].label, ...toolState(k) }])),
     node: process.versions.node, platform: process.platform, config: path.join(HOME, 'config.json'),
   }
