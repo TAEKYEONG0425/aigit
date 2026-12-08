@@ -42,17 +42,34 @@ export function saveKey(key, home = HOME) {
   return maskKey(k)
 }
 export function clearKey(home = HOME) { try { fs.unlinkSync(keyPath(home)); return true } catch { return false } }
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,60}$/
+const readCfg = (home = HOME) => { try { const j = JSON.parse(fs.readFileSync(cfgPath(home), 'utf8')); return j && typeof j === 'object' ? j : {} } catch { return {} } }
+function writeCfg(cfg, home = HOME) {   // gemini.json은 0600, 임시 파일을 0600으로 만들고 바꿔치기(키 파일과 같은 방식)
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 })
+  const f = cfgPath(home), t = f + '.tmp'
+  fs.writeFileSync(t, JSON.stringify(cfg), { mode: 0o600 }); fs.chmodSync(t, 0o600); fs.renameSync(t, f); fs.chmodSync(f, 0o600)
+}
 export function readModel(home = HOME) {
-  try { const m = JSON.parse(fs.readFileSync(cfgPath(home), 'utf8')).model; if (/^[A-Za-z0-9][A-Za-z0-9._-]{2,60}$/.test(String(m || ''))) return String(m) } catch {}
+  const m = readCfg(home).model
+  if (MODEL_RE.test(String(m || ''))) return String(m)
   return DEFAULT_MODEL
 }
 export function saveModel(model, home = HOME) {
   const m = String(model || '').trim() || DEFAULT_MODEL
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,60}$/.test(m)) throw new Error('모델 이름이 올바르지 않습니다(예: gemini-2.5-flash)')
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 })
-  const f = cfgPath(home), t = f + '.tmp'
-  fs.writeFileSync(t, JSON.stringify({ model: m }), { mode: 0o600 }); fs.renameSync(t, f); fs.chmodSync(f, 0o600)
+  if (!MODEL_RE.test(m)) throw new Error('모델 이름이 올바르지 않습니다(예: gemini-2.5-flash)')
+  const cfg = readCfg(home); cfg.model = m; writeCfg(cfg, home)   // 마지막으로 확인한 모델 목록(models)은 그대로 둔다
   return m
+}
+// 키로 마지막에 확인한 대화 모델 목록(12-09 보완): 설정 화면이 키를 다시 넣지 않고도 모델을 고를 수 있게 gemini.json에 함께 둔다
+// (서버를 다시 띄워도 목록이 남고, 키를 한 번도 확인한 적이 없으면 빈 배열 — 화면은 그때 키 입력부터 받는다)
+export function readModels(home = HOME) {
+  const l = readCfg(home).models
+  return Array.isArray(l) ? [...new Set(l.map((x) => String(x || '').trim()).filter((x) => MODEL_RE.test(x)))].slice(0, 50) : []
+}
+export function saveModels(models, home = HOME) {
+  const list = [...new Set((Array.isArray(models) ? models : []).map((x) => String(x || '').trim()).filter((x) => MODEL_RE.test(x)))].slice(0, 50)
+  const cfg = readCfg(home); cfg.models = list; writeCfg(cfg, home)
+  return list
 }
 
 // ---- Gemini REST ----
@@ -67,8 +84,16 @@ export function geminiError(status, body) {   // 화면에 그대로 보여 줄 
   if (status >= 500) return 'Google API 서버에 일시적인 문제가 있습니다. 잠시 뒤에 다시 시도해 주세요.'
   return `Gemini API 오류(HTTP ${status})${m ? ': ' + m : ''}`
 }
+// 연결 실패·시간 초과는 Node의 영문 문장(The operation was aborted due to timeout 등)을 화면에 그대로 내보내지 않고 한국어로 바꾼다(12-09 보완)
+export function netError(e) {
+  const n = String(e?.name || ''), m = String(e?.message || '')
+  if (n === 'TimeoutError' || n === 'AbortError' || /abort|time[d ]? ?out/i.test(m)) return 'Gemini API가 제때 응답하지 않았습니다(시간 초과). 네트워크를 확인하고 잠시 뒤에 다시 시도해 주세요.'
+  return 'Gemini API에 연결하지 못했습니다. 네트워크를 확인하고 잠시 뒤에 다시 시도해 주세요.'
+}
 async function call(url, { key, method = 'GET', body, fetchImpl = fetch, signal }) {
-  const r = await fetchImpl(url, { method, headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal })
+  let r
+  try { r = await fetchImpl(url, { method, headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal }) }
+  catch (e) { throw new Error(netError(e)) }
   const j = await r.json().catch(() => null)
   if (!r.ok) throw new Error(geminiError(r.status, j))
   return j || {}
@@ -110,11 +135,14 @@ function natural(x, name = 'Gemini') {   // 방 주인 글은 그대로, 다른 
 
 // ---- 부르기 규칙(서버의 @부름·hopsBy와 같은 뜻을 다리에서도 지킨다) ----
 export const HOPS = 6
+const ALIASES = { gemini: ['제미나이'] }   // 한글 별칭(12-09 보완): @Gemini와 같은 뜻으로 @제미나이도 알아본다
 export function mentioned(text, name) {   // @짧은이름(「 - 」 앞). 뒤에는 조사·문장부호·끝만 온다(room.mjs의 called와 같은 규칙)
   const n = String(name || '').split(' - ')[0].trim(); if (!n) return false
   const t = String(text || '')
-  const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  if (new RegExp(`(^|[\\s(])@${esc}(?=$|[\\s.,!?:;)\\]님아야은는이가께도의을를에게한테])`, 'i').test(t)) return true
+  for (const x of [n, ...(ALIASES[n.toLowerCase()] || [])]) {
+    const esc = x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`(^|[\\s(])@${esc}(?=$|[\\s.,!?:;)\\]님아야은는이가께도의을를에게한테])`, 'i').test(t)) return true
+  }
   return /(^|[\s(])@(all|모두|전체)(?=$|[\s.,!?:;)]|님|에게|한테)/i.test(t)
 }
 // 혼자 있는 방(방 주인 + 나)에서는 방 주인 글마다 답하고, 여럿 있는 방에서는 방 주인 글과 나를 @로 부른 글에만 답한다.
@@ -204,7 +232,8 @@ if (process.argv[1] && process.argv[1].endsWith('gemini-bridge.mjs')) {
     try {
       const k = keyShape(process.argv[3]); if (!k) throw new Error('사용법: node gemini-bridge.mjs key <API키>')
       const models = await verifyKey(k)
-      saveKey(k); const m = process.argv[4] ? saveModel(process.argv[4]) : readModel()
+      if (process.argv[4] && !models.includes(String(process.argv[4]).trim())) throw new Error(`이 키로 쓸 수 없는 모델입니다: ${process.argv[4]}(쓸 수 있는 모델: ${models.slice(0, 5).join(', ')})`)
+      saveModels(models); saveKey(k); const m = process.argv[4] ? saveModel(process.argv[4]) : readModel()
       console.log(`Gemini API 키를 저장했습니다(${maskKey(k)}, 파일 권한 0600). 쓸 수 있는 모델 ${models.length}개 · 고른 모델 ${m}`)
     } catch (e) { console.error('Gemini API:', e.message); process.exit(1) }
   } else if (cmd === 'forget') { console.log(clearKey() ? '저장한 Gemini API 키를 지웠습니다.' : '저장한 키가 없습니다.') }

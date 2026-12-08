@@ -14,7 +14,7 @@ import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf, cleanName, MAX_GUESTS } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
-import { readKey as gKey, maskKey as gMask, readModel as gModel, keyShape as gShape, saveKey as gSave, saveModel as gSaveModel, clearKey as gClear, verifyKey as gVerify, DEFAULT_MODEL as GEMINI_DEFAULT } from './gemini-bridge.mjs'   // 제미나이 API(12-09): 키는 파일(0600)에만 두고 화면·응답에는 끝 4자만
+import { readKey as gKey, maskKey as gMask, readModel as gModel, readModels as gModels, keyShape as gShape, saveKey as gSave, saveModel as gSaveModel, saveModels as gSaveModels, clearKey as gClear, verifyKey as gVerify, DEFAULT_MODEL as GEMINI_DEFAULT } from './gemini-bridge.mjs'   // 제미나이 API(12-09): 키는 파일(0600)에만 두고 화면·응답에는 끝 4자만
 import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
 import { authRoutes } from './owner-auth-web.mjs'
 import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
@@ -413,20 +413,33 @@ http.createServer(async (q, s) => {
         if (q.method === 'POST' && seg[2] === 'autostart') return send({ ok: true, msg: await S.setup({ inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'connect') return send({ ok: true, msg: await S.connect(name, { inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'disconnect') return send({ ok: true, msg: S.disconnect(name) })
-        if (q.method === 'GET' && seg[2] === 'gemini' && !seg[3]) { // 제미나이 API 상태: 키는 있는지·끝 4자만(원문은 응답에 넣지 않는다)
+        if (q.method === 'GET' && seg[2] === 'gemini' && !seg[3]) { // 제미나이 API 상태: 키는 있는지·끝 4자만(원문은 응답에 넣지 않는다). models는 마지막으로 키로 확인한 목록
           const k = gKey(HOME)
-          return send({ connected: S.installed(GEMINI), running: S.running(GEMINI), keySet: !!k, keyHint: gMask(k), model: gModel(HOME), defaultModel: GEMINI_DEFAULT })
+          return send({ connected: S.installed(GEMINI), running: S.running(GEMINI), keySet: !!k, keyHint: gMask(k), model: gModel(HOME), models: gModels(HOME), defaultModel: GEMINI_DEFAULT })
         }
-        if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'key') { // {key, model?} → models 조회로 키 확인 → 0600 저장 → 다리 기동
+        if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'key') { // {key, model?} → models 조회로 키 확인 → (model은 목록에 있을 때만) 저장 → 다리 기동
           const key = String(body.key || '').trim()
           if (!gShape(key)) throw bad('API 키 형식이 올바르지 않습니다(AIza… 로 시작하는 키를 넣어 주세요)')
           const models = await gVerify(key, { signal: AbortSignal.timeout(15000) })   // 저장 전에 이 키로 대화 모델을 쓸 수 있는지 확인(원문은 어디에도 적지 않는다)
-          const model = body.model ? gSaveModel(String(body.model), HOME) : gModel(HOME)   // 모델 이름이 틀리면 키를 저장하기 전에 실패한다
+          const want = String(body.model || '').trim()
+          if (want && !models.includes(want)) throw bad(`이 키로 쓸 수 없는 모델입니다: ${want}(쓸 수 있는 모델: ${models.slice(0, 5).join(', ')})`)   // 허용 목록에 없는 모델이면 키를 저장하지 않고 400
+          const model = want ? gSaveModel(want, HOME) : gModel(HOME)
+          gSaveModels(models, HOME)   // 설정 화면이 키를 다시 넣지 않고도 모델을 고를 수 있게 목록을 같이 둔다
           const hint = gSave(key, HOME)
           let autostart = false, note = ''
           try { await S.connect(GEMINI, { inServer: true }); autostart = S.installed(GEMINI) } catch (e) { note = `키는 저장했습니다. 다리 자동 실행은 등록하지 못했습니다: ${e.message}` }   // 자동 실행이 없는 환경(시험·컨테이너)에서도 키는 남는다
           peerCache.at = 0
           return send({ ok: true, keySet: true, keyHint: hint, model, models: models.slice(0, 20), autostart, note })
+        }
+        if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'model') { // {model} → 이미 저장한 키로 models를 한 번 확인하고, 목록에 있을 때만 모델만 바꾼다(키를 다시 넣지 않는다)
+          const key = gKey(HOME); if (!key) throw bad('먼저 Gemini API 키를 넣어 주세요')
+          const want = String(body.model || '').trim(); if (!want) throw bad('바꿀 모델 이름을 넣어 주세요')
+          const models = await gVerify(key, { signal: AbortSignal.timeout(15000) })   // 키가 아직 쓸 수 있는지·목록이 무엇인지 지금 확인(실패는 한국어 문장 그대로 400)
+          gSaveModels(models, HOME)
+          if (!models.includes(want)) throw bad(`이 키로 쓸 수 없는 모델입니다: ${want}(쓸 수 있는 모델: ${models.slice(0, 5).join(', ')})`)
+          const model = gSaveModel(want, HOME)
+          peerCache.at = 0   // 초대 목록·자리 이름의 모델 이름을 새로 읽는다(도는 다리는 다음 차례에 readModel로 새 모델을 쓴다)
+          return send({ ok: true, keySet: true, keyHint: gMask(key), model, models: models.slice(0, 20), connected: S.installed(GEMINI), running: S.running(GEMINI) })
         }
         if (q.method === 'POST' && seg[2] === 'gemini' && seg[3] === 'disconnect') { // 다리만 끄기(키는 남김)
           S.disconnect(GEMINI); peerCache.at = 0
