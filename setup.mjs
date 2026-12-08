@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { DIR, HOME, settings } from './settings.mjs'
-import { readKey, readModel, maskKey } from './gemini-bridge.mjs'   // 제미나이 API 키·모델 읽기(다리 코드는 부를 때만 돌아간다)
+import { readKey, readModel, readModels, maskKey } from './gemini-bridge.mjs'   // 제미나이 API 키·모델·확인한 모델 목록 읽기(다리 코드는 부를 때만 돌아간다)
 import { DEFAULT_ID, validId, paths, readPickles, connected, running as pickleRunning, displayName } from './pickles.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
@@ -304,7 +304,7 @@ export async function statusData() {
   return {
     server: { up: !!h, autostart: installed('server'), dir: DIR, version: h?.version || null },
     pickles,
-    gemini: { keySet: gk, keyHint: gk ? maskKey(readKey(HOME)) : null, model: readModel(HOME), connected: installed(GEMINI), running: running(GEMINI) },   // 키 원문은 내보내지 않는다(끝 4자만)
+    gemini: { keySet: gk, keyHint: gk ? maskKey(readKey(HOME)) : null, model: readModel(HOME), models: readModels(HOME), connected: installed(GEMINI), running: running(GEMINI) },   // 키 원문은 내보내지 않는다(끝 4자만)
     agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots', 'dotbrowser', GEMINI].map((k) => [k, row(k)])),
     tools: Object.fromEntries(Object.keys(TOOLS).map((k) => [k, { label: TOOLS[k].label, ...toolState(k) }])),
     node: process.versions.node, platform: process.platform, config: path.join(HOME, 'config.json'),
