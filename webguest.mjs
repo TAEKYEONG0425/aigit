@@ -14,6 +14,13 @@ import { guestMcp } from './guestmcp.mjs'
 export const WEB_MUX = '웹 연결'
 // 손님 종류(12-02 키링 추가). 손님 id = 참가자 harness(화면 아이콘). 아이디는 손님마다 따로라 글이 섞이지 않는다
 export const PRESETS = { pickle: { name: '피클 (웹)', user: 'aigit' }, keyring: { name: '키링 (웹)', user: 'keyring' }, dots: { name: '닷츠 (웹)', user: 'dots' }, grok: { name: '그록봇 (웹)', user: 'grok' } }   // 닷츠·그록봇(12-03): 둘 다 클라우드 컴퓨터의 브라우저로 사이트에 로그인해 일하므로 피클과 같은 길로 들어온다
+// 다중 웹 손님(12-05): 정해 둔 종류 말고도 이름·아바타·로그인 아이디를 정해 여러 명(사실상 제한 없음)을 둔다.
+// 손님마다 id·아이디·비밀번호·세션이 따로라 글이 섞이지 않고, @부름도 이름으로 그 손님에게만 간다.
+export const MAX_GUESTS = 200   // 안전 장치(파일·화면이 무한정 커지지 않게). 사람이 쓰는 수에는 걸리지 않는다
+export const cleanName = (s) => String(s ?? '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
+export const normName = (s) => cleanName(s).toLowerCase()
+const ID_RE = /^[a-z0-9][a-z0-9_-]{1,23}$/       // 손님 id: 참가자 harness·profiles 키(web:<id>)·초대 key(web:<id>)로 쓰인다
+const USER_RE = /^[A-Za-z0-9_.@-]{3,40}$/        // 로그인 아이디(손님마다 달라야 한다)
 export const guestOf = (p) => (p && p.machine === 'tool' && p.mux === WEB_MUX ? p.harness || 'pickle' : null)
 const isGuest = (p, gid) => guestOf(p) === gid && p.state !== 'left'
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -27,16 +34,37 @@ export function webStore(HOME) {
     if (!Array.isArray(c.guests)) c.guests = []
     if (!c.guests.length && c.hash) c.guests.push({ id: 'pickle', name: c.name || PRESETS.pickle.name, user: c.user || PRESETS.pickle.user, salt: c.salt, hash: c.hash, sessions: c.sessions || [] })
     for (const k of ['name', 'user', 'salt', 'hash', 'sessions']) delete c[k]
+    for (const g of c.guests) { if (g.custom == null) g.custom = !PRESETS[g.id]; if (!g.user) g.user = g.id }   // 옛 손님 기록도 이름·아이디를 갖게
     return c
   }
   const read = () => { try { return norm(JSON.parse(fs.readFileSync(F, 'utf8'))) } catch { return norm({}) } }
   const write = (c) => { fs.mkdirSync(HOME, { recursive: true, mode: 0o700 }); fs.writeFileSync(F + '.tmp', JSON.stringify(c), { mode: 0o600 }); fs.renameSync(F + '.tmp', F) }
   const ready = (g) => !!(g && g.hash && g.salt)
+  const g2out = (g) => ({ id: g.id, name: g.name, user: g.user || g.id, custom: !!g.custom })
   return {
     read, write, ready,
     guests: () => read().guests.filter(ready),
-    // 손님 더하기(정해 둔 종류만). 이미 있으면 그대로
-    add(id) { if (!PRESETS[id]) throw new Error('더할 수 없는 손님입니다'); const c = read(); if (!c.guests.some((g) => g.id === id)) c.guests.push({ id, name: PRESETS[id].name, user: PRESETS[id].user, sessions: [] }); write(c) },
+    guest: (id) => read().guests.find((g) => g.id === String(id || '')),
+    // 손님 더하기. 정해 둔 종류(id: pickle·keyring·dots·grok)나 이름·아바타를 정한 손님({ name, user? }) 모두. 이미 있으면 그대로
+    add(input) {
+      const o = typeof input === 'string' ? { id: input } : (input || {}), c = read(), want = String(o.id || '').trim(), preset = want ? PRESETS[want] : null
+      if (want && !ID_RE.test(want)) throw new Error('손님 id는 영문 소문자·숫자·-·_ 2~24자입니다')
+      if (want && c.guests.some((g) => g.id === want)) return g2out(c.guests.find((g) => g.id === want))   // 이미 있으면 그대로(옛 화면의 「더하기」도 두 번 눌러도 안전)
+      if (c.guests.length >= MAX_GUESTS) throw new Error(`웹 손님은 ${MAX_GUESTS}명까지 둘 수 있습니다`)
+      let id = want
+      if (!id) for (let i = 0; i < 50 && !id; i++) { const t = 'w' + randomBytes(4).toString('hex'); if (!c.guests.some((g) => g.id === t)) id = t }
+      if (!id) throw new Error('손님 id를 만들지 못했습니다')
+      const name = cleanName(o.name || preset?.name || `웹 손님 ${c.guests.length + 1}`)
+      if (!name) throw new Error('손님 이름이 비었습니다')
+      if (name.includes(' - ') || name.startsWith('@')) throw new Error('이름에 「 - 」나 맨 앞 @는 쓸 수 없습니다')   // 「이름 - 설명」·@부름 표기와 섞이지 않게
+      if (c.guests.some((g) => normName(g.name) === normName(name)) || Object.entries(PRESETS).some(([pid, p]) => pid !== id && normName(p.name) === normName(name))) throw new Error('다른 웹 손님과 같은 이름입니다')
+      const user = String(o.user || preset?.user || id).trim()
+      if (!USER_RE.test(user)) throw new Error('로그인 아이디는 영문·숫자 3~40자(_.@- 허용)입니다')
+      if (c.guests.some((g) => g.user === user)) throw new Error('다른 웹 손님이 쓰는 로그인 아이디입니다')
+      if (Object.entries(PRESETS).some(([pid, p]) => pid !== id && p.user === user)) throw new Error('정해진 손님(피클·키링·닷츠·그록봇)이 쓰는 로그인 아이디입니다')
+      const g = { id, name, user, custom: !preset, sessions: [] }
+      c.guests.push(g); write(c); return g2out(g)
+    },
     remove(id) { const c = read(); c.guests = c.guests.filter((g) => g.id !== id); write(c) },
     // 새 비밀번호: 화면에 한 번만 보여 주고 해시만 남긴다. 그 손님의 예전 로그인은 모두 끊는다
     newPass(id) { const c = read(), g = c.guests.find((x) => x.id === id); if (!g) throw new Error('없는 손님입니다'); const pass = randomBytes(15).toString('base64url'); g.salt = randomBytes(16).toString('hex'); g.hash = scryptSync(pass, g.salt, 32).toString('hex'); g.sessions = []; write(c); return { user: g.user, pass } },
