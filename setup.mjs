@@ -128,7 +128,8 @@ function install(k) {
     fs.writeFileSync(p, `[Unit]\nDescription=AIGIT ${k}\n\n[Service]\nExecStart=${argv.map(sd).join(' ')}\nWorkingDirectory=${sd(DIR)}\nEnvironment=${sd('PATH=' + envPath())}\n${Object.entries(extraEnv()).map(([n, v]) => `Environment=${sd(n + '=' + v)}\n`).join('')}Restart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`)
     spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
     const r = spawnSync('systemctl', ['--user', 'enable', '--now', label(k)], { encoding: 'utf8' })
-    if (r.status !== 0) throw new Error(`${s.label} systemd 등록 실패: ${(r.stderr || '').trim()}`)
+    // systemctl이 없는 PC(systemd 없는 오라클 VM·컨테이너 등)는 r.error(ENOENT)로 온다 → 이유를 빈 문구 대신 그대로 남긴다(12-09 검수 3)
+    if (r.status !== 0) throw new Error(`${s.label} systemd 등록 실패: ${(r.stderr || r.error?.message || '').trim() || `systemctl 종료 코드 ${r.status}`}`)
   }
 }
 function remove(k, { keepFile = false } = {}) {
@@ -163,7 +164,14 @@ function direct(k) {
 }
 // 등록→기동→확인. how: already(이미 돎) · service(자동 실행이 띄움) · direct(서버가 직접 띄움) · none(실패)
 // pid 파일로 상태를 아는 피클 다리에만 쓴다(뮤즈·어사이드·닷츠 다리는 pid 파일이 없다)
-export async function ensureRunning(k, { waitMs = 4000, skipService = false } = {}) {
+// 연결(설정 화면)과 자기 복구(서버 점검)가 같은 피클 다리를 동시에 켜려 하면 한 번만 띄운다(12-09 검수 2)
+const ensuring = new Map()   // 다리 키 → 지금 띄우는 중인 약속
+export async function ensureRunning(k, opts = {}) {
+  const inflight = ensuring.get(k); if (inflight) return inflight
+  const p = ensureRunningOnce(k, opts).finally(() => ensuring.delete(k))
+  ensuring.set(k, p); return p
+}
+async function ensureRunningOnce(k, { waitMs = 4000, skipService = false } = {}) {
   if (!(k === 'pickle' || keyId(k))) return { ok: running(k), how: 'unsupported' }
   if (running(k)) return { ok: true, how: 'already' }
   if (await waitUp(k, 1200)) return { ok: true, how: 'service' }   // 방금 등록한 자동 실행이 떠오르는 중일 수 있다(같은 다리를 두 번 띄우지 않게)
@@ -287,15 +295,21 @@ export async function connect(k, { inServer = false, interactive = false } = {})
       if (r.status !== 0 || !pickleLogged(pid)) throw new Error('피클 로그인을 마치지 못했습니다.')
     }
   }
-  const launched = install(pid ? pickleKey(pid) : k)   // 윈도우는 시작 스크립트를 실행했는지 true/false로 알려 준다
+  // 자동 실행 등록 실패로 연결 전체를 실패시키지 않는다(12-09 검수 3): systemd 없는 리눅스(오라클 VM·컨테이너)에서는
+  // systemctl이 없어 install()이 던지는데, 예전에는 connect()가 그대로 올려 화면에 400 「피클 systemd 등록 실패:」로 끝났다.
+  // 경고만 남기고 아래 ensureRunning()이 다리를 직접 detached로 띄우게 넘긴다(등록도 직접 실행도 안 되면 그때 오류)
+  let installErr = ''
+  let launched = true   // 자동 실행이 실제로 기동까지 했는지(윈도우 시작 스크립트를 실행하지 못했으면 false)
+  try { launched = install(pid ? pickleKey(pid) : k) !== false }
+  catch (e) { installErr = e.message; launched = false; console.warn('aigit: 자동 실행 등록을 건너뜝니다 -', e.message) }
   // 피클 다리는 등록만으로 끝내지 않고 실제로 떴는지 확인한다(12-09).
-  // 시작 스크립트가 PC 정책(스크립트 차단)·백신·좁은 PATH 때문에 실행되지 않으면 등록 파일만 남아
+  // 시작 스크립트가 PC 정책(스크립트 차단)·백신·좁은 PATH 때문에 실행되지 않거나, systemd가 없어 등록이 안 됐으면
   // 예전에는 화면에 「연결됨 · 멈춤」으로 굳었다. 그때는 서버가 다리를 직접 띄운다
   let extra = ''
   if (pid) {
     const r = await ensureRunning(pickleKey(pid), { skipService: launched === false })
-    if (!r.ok) throw new Error(`로그인은 됐지만 피클 다리를 켜지 못했습니다. 로그를 확인해 주세요: ${paths(HOME, pid).log}`)
-    if (r.how === 'direct') extra = ' (자동 실행이 되지 않아 서버가 직접 실행했습니다)'
+    if (!r.ok) throw new Error(`로그인은 됐지만 피클 다리를 켜지 못했습니다${installErr ? ` (자동 실행 등록도 실패: ${installErr})` : ''}. 로그를 확인해 주세요: ${paths(HOME, pid).log} · ${path.join(HOME, fileBase(pickleKey(pid)) + '.out')}`)
+    if (r.how === 'direct') extra = installErr ? ' (자동 실행을 등록하지 못해 서버가 직접 실행했습니다)' : ' (자동 실행이 되지 않아 서버가 직접 실행했습니다)'
   }
   const what = pid && pid !== DEFAULT_ID ? `피클 ${pid}(${paths(HOME, pid).session})` : pid ? '피클' : SERVICES[k].label
   return [pre, `${what}를 연결했습니다.${extra}${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
