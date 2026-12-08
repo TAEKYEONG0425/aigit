@@ -3,8 +3,8 @@
 // ③ 세션이 풀리면 크래시 대신 방에 재로그인 안내를 올리고 ④ 쿠키 값이 기록·상태 파일에 남지 않는지 본다.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, spawnSync } from 'node:child_process'
-import { parseCookies } from '../dot-browser-bridge.mjs'
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, spawnSync } from 'node:child_process'; import vm from 'node:vm'
+import { parseCookies, READ } from '../dot-browser-bridge.mjs'
 
 const D = path.resolve(import.meta.dirname, '..'), nap = (ms) => new Promise((k) => setTimeout(k, ms))
 
@@ -79,4 +79,81 @@ test('쿠키/세션 JSON 읽기: Chrome 내보내기·storageState·sessionToken
   const t = parseCookies(JSON.stringify({ sessionToken: 'tok' }))
   assert.equal(t[0].name, '__Secure-next-auth.session-token'); assert.equal(t[0].value, 'tok')
   assert.throws(() => parseCookies('not json'))
+})
+
+// ---- 화면 읽기(READ) 시험용 아주 작은 DOM 스텁: 문서 순서·querySelector·innerText가 쓰는 만큼만.
+// 실제 배포된 chatgpt.com에는 붙지 않고, 구조만 흉내 내 본다(2026-12-09 새 구조 fallback 확인).
+function selParts(sel) { return String(sel).split(',').map((s) => s.trim()).filter(Boolean) }
+function matches(el, sel) {
+  const m = /^([a-zA-Z][\w-]*)?((?:\[[^\]]*\]|\.[\w-]+)*)$/.exec(sel)
+  if (!m) return false
+  const [, tag, rest] = m
+  if (tag && el.tagName !== tag.toUpperCase()) return false
+  for (const t of rest.matchAll(/\[([\w-]+)(?:([*^$]?=)"([^"]*)")?\]/g)) {
+    const [, name, op, v] = t, have = el.attrs[name]
+    if (op === undefined) { if (have === undefined) return false }
+    else if (op === '*=') { if (!String(have ?? '').includes(v)) return false }
+    else if (op === '=') { if (have !== v) return false }
+    else return false   // ^=·$=는 이 스크립트가 쓰지 않는다
+  }
+  for (const t of rest.replace(/\[[^\]]*\]/g, '').matchAll(/\.([\w-]+)/g)) if (!el.classes.has(t[1])) return false
+  return true
+}
+class El {
+  constructor(tag, attrs = {}, text = '') {
+    this.tagName = String(tag || 'div').toUpperCase(); this.attrs = attrs; this.text = text
+    this.classes = new Set(String(attrs.class || '').split(/\s+/).filter(Boolean)); this.children = []
+  }
+  add(...kids) { for (const k of kids) this.children.push(k); return this }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk() } }
+  all() { return [...this.walk()] }
+  querySelectorAll(sel) { const parts = selParts(sel); return this.all().filter((el) => parts.some((p) => matches(el, p))) }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+  get innerText() { return this.text + this.children.map((c) => c.innerText).join('') }
+}
+const runRead = (root) => vm.runInNewContext(READ, {
+  document: { title: 'ChatGPT', readyState: 'complete', querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s) },
+  location: { href: 'https://chatgpt.com/' },
+})
+
+// 새 구조(2026-12-09): 답시지 [data-conversation-role="assistant"], 본문 [data-response-body]. 예전 구조와 함께 읽는다
+test('새 화면 구조([data-conversation-role]/[data-response-body])에서도 답 목록·마지막 답·스트리밍을 읽는다', () => {
+  const root = new El('main')
+  const user = new El('div', { 'data-conversation-role': 'user' })
+  user.add(new El('div', { 'data-response-body': '' }, '첫 질문이야'))
+  const a1 = new El('div', { 'data-conversation-role': 'assistant' })
+  a1.add(new El('div', { 'data-response-body': '' }, '첫 번째 답'))
+  const a2 = new El('div', { 'data-conversation-role': 'assistant' })
+  a2.add(new El('div', { 'data-response-body': '' }, '두 번째 답입니다'))
+  root.add(user, a1, a2)
+
+  const r = runRead(root)
+  assert.equal(r.count, 2, '답 메시지 수(사용자 글은 빼고)')
+  assert.equal(r.text, '두 번째 답입니다', '마지막 답의 [data-response-body] 글')
+  assert.equal(r.stop, false)
+  assert.equal(r.login, false)
+
+  root.add(new El('button', { 'data-testid': 'stop-button' }))
+  assert.equal(runRead(root).stop, true, '새 화면 구조에서도 스트리밍(중지 단추)을 감지한다')
+})
+
+test('예전 화면 구조([data-message-author-role] + .markdown)도 그대로 읽는다', () => {
+  const root = new El('main')
+  const a = new El('div', { class: 'agent-turn', 'data-message-author-role': 'assistant' })
+  a.add(new El('div', { class: 'markdown prose' }, '예전 구조 답'))
+  root.add(a)
+  const r = runRead(root)
+  assert.equal(r.count, 1)
+  assert.equal(r.text, '예전 구조 답')
+})
+
+test('두 구조가 섞여 있어도 같은 답을 두 번 세지 않고, 본문 칸이 없으면 답 칸 글을 그대로 읽는다', () => {
+  const root = new El('main')
+  const both = new El('div', { 'data-message-author-role': 'assistant', 'data-conversation-role': 'assistant' })
+  both.add(new El('div', { 'data-response-body': '' }, '섞인 구조 답'))
+  const plain = new El('div', { 'data-conversation-role': 'assistant' }, '본문 칸 없는 답')
+  root.add(both, plain)
+  const r = runRead(root)
+  assert.equal(r.count, 2, '두 선택자에 같이 걸리는 답은 한 번만 센다')
+  assert.equal(r.text, '본문 칸 없는 답', '본문 선택자가 없으면 답 칸 자체의 글')
 })
