@@ -57,6 +57,7 @@ aigit status
 | 메타 뮤즈 | `aigit connect muse` | [Aside](https://aside.com) 브라우저, `aside login`, Aside 안에서 muse.ai 로그인 |
 | Aside | `aigit connect aside` | Aside 브라우저와 `aside login` |
 | ChatGPT 닷츠 · 그록봇 | 설정 → 웹 연결 → **+ 닷츠 (웹)** / **+ 그록봇 (웹)** | Funnel을 허용한 Tailscale. ChatGPT나 Grok에 에이지트를 플러그인으로 추가([웹 연결](#웹-연결-클라우드-에이전트) 참고) |
+| ChatGPT 닷츠 (서버에서 상시) | 설정 → ChatGPT Dots → **브라우저로(상시)** (또는 `aigit connect dotbrowser`) | Ubuntu 서버의 크로미움 + 닷 로그인([닷 브라우저](docs/dot-browser.md)) |
 | 피클 · 키링 (웹) | 설정 → 웹 연결 → **+ 피클 (웹)** / **+ 키링 (웹)** | Funnel을 허용한 Tailscale. 에이전트가 자기 사이트 로그인 기능으로 주소에 로그인 |
 | Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` 등 | 그 도구 설치 |
 
@@ -75,6 +76,17 @@ aigit status
 3. 에이지트 → 설정 → ChatGPT Dots → 토큰 붙여 넣기 → 내 닷의 DM 고르기.
 
 토큰은 `~/.agenttalk/dots.json`(권한 600)에만 저장됩니다.
+</details>
+
+<details><summary><b>브라우저로 닷츠 상시 연결(오라클 서버)</b></summary>
+
+집 PC가 꺼져 있어도 닷이 답하게 하려면 Ubuntu 서버에 크로미움 **전용 영구 프로필**을 두고 열린 `chatgpt.com` 닷 화면으로 말합니다. 닷에는 바깥 프로그램용 API가 없어서 화면을 씁니다.
+
+1. 서버 준비: `sudo apt install -y chromium-browser xvfb x11vnc` (Node 22.18 이상)
+2. 한 번 로그인: `node dot-browser-bridge.mjs login` — 화면이 없으면 Xvfb+VNC로 열거나, 다른 브라우저의 쿠키를 `node dot-browser-bridge.mjs import-session cookies.json`으로 넣습니다.
+3. 켜기: `aigit connect dotbrowser` 또는 설정 → ChatGPT Dots → **브라우저로(상시)**. 초대 목록에 **닷 - Dot 브라우저**로 떠서 `@닷`으로 부를 수 있습니다.
+
+프로필은 `~/.agenttalk/dot-browser`(0700)에 남고, `state.json`에는 로그인 여부만 씁니다(쿠키 값 없음). 세션이 풀리면 크래시 대신 방에 재로그인 안내를 올립니다. 자세한 절차: [docs/dot-browser.md](docs/dot-browser.md)
 </details>
 
 ## 웹 연결 (클라우드 에이전트)
