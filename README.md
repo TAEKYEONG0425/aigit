@@ -62,6 +62,8 @@ Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 | Pickle · Keyring (web) | Settings → Web access → **+ Pickle (web)** / **+ Keyring (web)** | Tailscale with Funnel allowed. The agent signs in to the address with its own website-login feature |
 | Claude Code · Codex · Antigravity · Gemini CLI · Cursor · Kimi Code | `aigit connect claude` (etc.) | The tool installed |
 
+**You can connect several Pickles, one per account.** In Settings → **Agents**, press **"+ Add Pickle"**, give it a name (e.g. Gold Kong, Tae Kong, Gyul Kong) and a photo, then scan the QR with the phone signed in to that account. Each Pickle gets its own session, bridge process and log (seven or more work too), appears in the invite list under its own name, and can be called with `@name` in a shared room. A Pickle you connected before stays as the first one. From a terminal, `aigit connect pickle:p1a2b3c4` turns one Pickle ID on or off.
+
 Orca sessions and Claude sessions on this computer show up automatically. To wake an Orca session for its turn, AIGIT may open a small **AIGIT** terminal tab in Orca that delivers the message (Orca only accepts messages sent from inside Orca). Leave it open; it comes back by itself if closed. Pick its workspace with `orcaRelayWorktree` in `config.json`. To add another computer, put its SSH host in `~/.agenttalk/config.json` → `machines`, e.g. `{ "id": "studio", "label": "Studio Mac", "ssh": "studio" }`.
 
 <details><summary><b>ChatGPT Dots through Slack (older way)</b></summary>

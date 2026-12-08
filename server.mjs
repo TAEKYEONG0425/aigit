@@ -16,6 +16,7 @@ import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf, cleanName, MAX_GUES
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
 import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
 import { authRoutes } from './owner-auth-web.mjs'
+import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -95,7 +96,7 @@ async function peerList() { // PC별로: 이 PC = Claude 세션 + 오르카 + �
   const [base, orca] = await Promise.all([peerCache.list ? Promise.resolve(peerCache.list) : refreshPeers(), orcaSessions()])
   if (Date.now() - peerCache.at > 12000) refreshPeers()
   const l = base.map((m) => ({ ...m, sessions: [...m.sessions] }))
-  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
+  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions, ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
   return l
 }
 const tunnels = new Map(), tried = new Map()
@@ -183,8 +184,16 @@ const readOrder = () => { try { return JSON.parse(fs.readFileSync(ORDER, 'utf8')
 const writeOrder = (ids) => { fs.writeFileSync(ORDER + '.tmp', JSON.stringify({ ids }), { mode: 0o600 }); fs.renameSync(ORDER + '.tmp', ORDER) }
 const desks = new Set(); let deskSeen = 0
 // 피클(2026-12-01): 세션이 아닌 프로그램 참가자. 초대는 크루 세션이 아니라 피클 다리(pickle-bridge.mjs)가 /api/pickle 로 받아 간다
-const PICKLE = 'pickle'; let pickleSeen = 0
-const pickleMachine = () => ({ id: PICKLE, label: '피클', error: null, sessions: !pickleSeen && !profiles().pickle ? [] : [{ name: '피클 - ' + (profiles().pickle?.name || '피클'), status: Date.now() - pickleSeen < 35000 ? 'idle' : 'resting', program: true }] })
+const PICKLE = 'pickle'; let pickleSeen = new Map()   // 피클 ID → 다리가 마지막으로 자리를 물어 간 때(12-09: 피클마다 따로)
+const pickleIdOf = (p) => (p && p.machine === PICKLE ? (p.pickle || PK_DEFAULT) : null)
+const pickleAvatarIn = (id, pr, picks) => picks.find((x) => x.id === id)?.avatar || pr[`pickle:${id}`]?.avatar || (id === PK_DEFAULT ? pr.pickle?.avatar : null) || null
+const pickleAvatar = (id) => pickleAvatarIn(id, profiles(), readPickles(HOME))
+const pickleMachine = () => {
+  const pr = profiles()
+  const sessions = readPickles(HOME).filter((p) => pkConnected(HOME, p.id) || Date.now() - (pickleSeen.get(p.id) || 0) < 35000)
+    .map((p) => ({ id: p.id, key: 'pickle:' + p.id, pickleId: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), status: pkRunning(HOME, p.id) || Date.now() - (pickleSeen.get(p.id) || 0) < 35000 ? 'idle' : 'resting', program: true, machine: PICKLE, harness: 'pickle', mux: '피클' }))
+  return { id: PICKLE, label: '피클', error: null, sessions }
+}
 // 메타 뮤즈(12-01): 피클과 같은 프로그램 참가자. 뮤즈 다리(muse-bridge.mjs)가 Aside 브라우저의 muse.ai 화면으로 대화한다
 const MUSE = 'muse'; let museSeen = 0
 const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: !museSeen && !profiles().muse ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
@@ -212,14 +221,15 @@ const answers = []
 const liveUrls = new Map()   // 피클 원격 브라우저 주소(접속 권한이 든 값이라 방 파일에 쓰지 않고 메모리에만, 방 주인 화면에만 보냄)
 const MEDIA = path.join(HOME, 'media'); fs.mkdirSync(MEDIA, { recursive: true, mode: 0o700 })
 const CARD_KINDS = ['choice', 'approval', 'otp', 'login', 'browser', 'card']
-function upsertCard(r, c) {
+function upsertCard(r, c, owner = null) {
   if (!c || !c.id || !CARD_KINDS.includes(c.kind)) throw bad('카드 형식이 아닙니다')
   if (typeof c.live === 'string' && /^https:\/\//.test(c.live)) liveUrls.set(c.id, c.live)
   if (c.state && c.state !== 'pending') liveUrls.delete(c.id)
-  const keep = (({ id, rid, kind, question, title, subject, options, recommended, approval_options, facts, site, service, password, screenshot, state, note }) => ({ id, rid, kind, question, title, subject, options, recommended, approval_options, facts, site, service, password, screenshot, state, note }))(c)
+  const keep = (({ id, rid, kind, question, title, subject, options, recommended, approval_options, facts, site, service, password, screenshot, state, note, pickle }) => ({ id, rid, kind, question, title, subject, options, recommended, approval_options, facts, site, service, password, screenshot, state, note, pickle }))(c)
+  if (keep.pickle === undefined && owner) keep.pickle = pickleIdOf(owner)   // 어느 피클의 카드인지: 답을 그 피클 다리에만 건넨다(12-09)
   const m = r.messages.find((x) => x.kind === 'card' && x.card?.id === c.id)
   if (m) { const { id, kind, ...rest } = keep; m.card = { ...m.card, ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) }; m.at2 = Date.now(); return } // 상태만 바꿀 때 종류는 그대로
-  r.messages.push({ n: r.messages.length + 1, from: c.from || pickleMachine().sessions[0]?.name || '피클', by: null, text: `[피클 카드] ${c.title || c.question || c.site || c.service || c.kind}`, kind: 'card', card: keep, at: Date.now() })
+  r.messages.push({ n: r.messages.length + 1, from: c.from || owner?.name || pickleMachine().sessions[0]?.name || '피클', by: owner?.id || null, text: `[피클 카드] ${c.title || c.question || c.site || c.service || c.kind}`, kind: 'card', card: keep, at: Date.now() })
 }
 const withPickle = async () => [...await Promise.all(machines.map(peersOf)), pickleMachine(), museMachine()]
 const open = () => [...rooms.values()].filter((r) => r.ready && r.status !== 'done')
@@ -279,7 +289,7 @@ async function autoUpdate() {
 setTimeout(autoUpdate, 60e3).unref?.(); setInterval(autoUpdate, 6 * 3600e3).unref?.()
 let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
 function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
-const view = (r) => ({ ...r, hopsBy: undefined, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+const view = (r) => { const pr = profiles(), picks = readPickles(HOME); return ({ ...r, hopsBy: undefined, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => { const pid = pickleIdOf(p); return { ...p, ...(pid ? { pickleId: pid } : {}), avatar: pid ? pickleAvatarIn(pid, pr, picks) : (pr[p.machine]?.avatar || null) } }), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined }) }
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
   for (const m of machines) if (m.ssh) {
@@ -329,11 +339,19 @@ http.createServer(async (q, s) => {
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
     if (seg[1] === 'peers' && (isOwner || isPlugin)) return send({ machines: u.searchParams.get('v') === '2' ? await peerList() : await withPickle() })
     if ((seg[1] === MUSE || seg[1] === PICKLE) && seg[2] === 'profile' && isOwner && q.method === 'POST') {
-      const pr = profiles(), cur = pr[seg[1]] || {}, name = String(body.name || '').trim().slice(0, 40) || cur.name
+      const isPk = seg[1] === PICKLE, id = isPk ? String(body.id || PK_DEFAULT) : null
+      if (isPk && !pkValidId(id)) throw bad('피클 id가 올바르지 않습니다')
+      const key = isPk ? (id === PK_DEFAULT ? 'pickle' : 'pickle:' + id) : seg[1]
+      const pr = profiles(), cur = pr[key] || {}, name = String(body.name || '').trim().slice(0, 40) || cur.name
       let avatar = cur.avatar
       if (body.b64) { const b = Buffer.from(String(body.b64), 'base64'); if (b.length && b.length < 700 * 1024) { avatar = createHash('sha256').update(b).digest('hex').slice(0, 24) + (body.ext === 'png' ? '.png' : '.jpg'); fs.writeFileSync(path.join(MEDIA, avatar), b, { mode: 0o600 }) } }
-      pr[seg[1]] = { name, avatar, at: Date.now() }; fs.writeFileSync(PROF + '.tmp', JSON.stringify(pr), { mode: 0o600 }); fs.renameSync(PROF + '.tmp', PROF)
-      return send({ ok: true, avatar })
+      pr[key] = { name, avatar, at: Date.now() }; fs.writeFileSync(PROF + '.tmp', JSON.stringify(pr), { mode: 0o600 }); fs.renameSync(PROF + '.tmp', PROF)
+      if (isPk) {   // 피클마다 이름·얼굴을 따로. 화면에서 정한 이름·사진이 있으면 그대로 둔다
+        const e = pkNoteProfile(HOME, id, { name, avatar })
+        const nm = pkDisplay(e, profiles())
+        for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (pickleIdOf(p) === id && p.name !== nm) { p.name = nm; ch = true } if (ch) { save(r); bump(r) } }
+      }
+      return send({ ok: true, avatar, name: isPk ? pkDisplay(readPickles(HOME).find((x) => x.id === id) || { id }, profiles()) : name })
     }
     if (seg[1] === 'setup' && isOwner) { // 설정 패널: 방 주인 화면만. 터미널 aigit setup·connect와 같은 함수
       const S = await import('./setup.mjs'), name = String(body.name || '')
@@ -392,8 +410,47 @@ http.createServer(async (q, s) => {
           const f = path.join(HOME, 'dots.json'); fs.writeFileSync(f + '.tmp', JSON.stringify({ token: dotsPending.token, channel, name: String(body.name || 'Dot').slice(0, 40) }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); dotsPending = null
           return send({ ok: true, msg: await S.connect('dots', { inServer: true }) })
         }
-        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'passkey' && seg[4] === 'start') { // 피클 패스키 QR 로그인 시작
-          return send(startPasskeyLogin({ home: HOME, onDone: () => S.connect('pickle', { inServer: true }) }))
+        // 피클 여러 개 직접 연결(12-09): 목록·추가·이름/사진·빼기. 계정마다 세션 파일·다리 프로세스를 따로 둔다
+        if (q.method === 'GET' && seg[2] === 'pickle' && !seg[3]) {
+          const pr = profiles()
+          return send({ ok: true, pickles: readPickles(HOME).map((p) => ({ id: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), connected: pkConnected(HOME, p.id), running: pkRunning(HOME, p.id), installed: S.installed('pickle:' + p.id), default: p.id === PK_DEFAULT })), node: process.versions.node, max: PK_MAX })
+        }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'add') { // {name, avatar?, avatarExt?} → 피클 하나 추가(로그인은 다음 단계)
+          const buf = body.avatar ? avatarBuf(body.avatar) : null
+          let avatar = null
+          if (buf) { const png = buf[0] === 0x89 && buf[1] === 0x50, jpg = buf[0] === 0xff && buf[1] === 0xd8; if (!png && !jpg) throw bad('PNG나 JPG 사진만 됩니다'); avatar = createHash('sha256').update(buf).digest('hex').slice(0, 24) + (png ? '.png' : '.jpg'); fs.writeFileSync(path.join(MEDIA, avatar), buf, { mode: 0o600 }) }
+          const e = pkAdd(HOME, { name: body.name, avatar, customAvatar: !!avatar })
+          peerCache.at = 0
+          return send({ ok: true, id: e.id, name: e.name, avatar: !!e.avatar, session: pkPaths(HOME, e.id).session })
+        }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'update') { // 이름·사진 바꾸기(로그인 세션은 그대로)
+          const id = String(body.id || PK_DEFAULT); if (!pkValidId(id)) throw bad('피클 id가 올바르지 않습니다')
+          let avatar
+          if (body.avatar) { const buf = avatarBuf(body.avatar); const png = buf[0] === 0x89 && buf[1] === 0x50, jpg = buf[0] === 0xff && buf[1] === 0xd8; if (!png && !jpg) throw bad('PNG나 JPG 사진만 됩니다'); avatar = createHash('sha256').update(buf).digest('hex').slice(0, 24) + (png ? '.png' : '.jpg'); fs.writeFileSync(path.join(MEDIA, avatar), buf, { mode: 0o600 }) }
+          const e = pkUpdate(HOME, id, { ...(body.name !== undefined ? { name: body.name } : {}), ...(avatar ? { avatar, customAvatar: true } : {}) })
+          const nm = pkDisplay(e, profiles())
+          for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (pickleIdOf(p) === id && p.name !== nm) { p.name = nm; ch = true } if (ch) { save(r); bump(r) } }
+          peerCache.at = 0
+          return send({ ok: true, id, name: nm, avatar: !!e.avatar })
+        }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'remove') { // 빼기: 그 피클 다리를 끄고 세션·목록에서 지운다. 방에 있던 자리는 나간 사람으로
+          const id = String(body.id || PK_DEFAULT); if (!pkValidId(id)) throw bad('피클 id가 올바르지 않습니다')
+          try { await S.disconnectPickle(id) } catch (e) { console.error('피클 다리 끄기', e.message) }
+          try { const pid = Number(fs.readFileSync(pkPaths(HOME, id).pid, 'utf8')); if (pid) process.kill(pid, 'SIGTERM') } catch {}
+          const pr = profiles(); for (const k of [id === PK_DEFAULT ? 'pickle' : 'pickle:' + id]) delete pr[k]
+          fs.writeFileSync(PROF + '.tmp', JSON.stringify(pr), { mode: 0o600 }); fs.renameSync(PROF + '.tmp', PROF)
+          pkRemove(HOME, id)
+          for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (pickleIdOf(p) === id && p.state !== 'left') { R.chatLeave(r, p, '피클 연결 해제'); ch = true } if (ch) { save(r); bump(r) } }
+          peerCache.at = 0
+          return send({ ok: true, id })
+        }
+        if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'passkey' && seg[4] === 'start') { // 그 피클 ID의 QR 패스키 로그인 시작
+          const id = String(body.id || PK_DEFAULT); if (!pkValidId(id)) throw bad('피클 id가 올바르지 않습니다')
+          if (!readPickles(HOME).some((x) => x.id === id)) {
+            if (id !== PK_DEFAULT) throw bad('먼저 「피클 추가」로 이름을 정해 주세요', 404)
+            pkNoteProfile(HOME, PK_DEFAULT, {})   // 옛 화면·터미널에서 ID 없이 시작: 기본 피클 자리를 만들어 준다(이름은 다리가 올릴 때 채운다)
+          }
+          return send(startPasskeyLogin({ home: HOME, sessionPath: pkPaths(HOME, id).session, pickleId: id, onDone: () => S.connectPickle(id, { inServer: true }) }))
         }
         if (q.method === 'GET' && seg[2] === 'pickle' && seg[3] === 'passkey' && seg[4] === 'status') { // 피클 패스키 QR 로그인 상태
           return send(passkeyStatus())
@@ -422,10 +479,14 @@ http.createServer(async (q, s) => {
       museSeen = Date.now()
       return send({ answers: [], seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === MUSE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
-    if (seg[1] === PICKLE && isOwner) { // 피클 다리: 맡을 참가자 목록(초대 코드 포함). 부를 때마다 다리가 살아 있다고 본다
-      pickleSeen = Date.now()
-      const out = answers.splice(0)
-      return send({ answers: out, seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === PICKLE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, solo: !r.archived && r.people.filter((x) => x.state !== 'left').length === 1, code: `${PORT}.${r.id}.${p.token}` }))) })
+    if (seg[1] === PICKLE && isOwner) { // 피클 다리: 이 피클(?id=)이 맡을 자리만 준다. 부를 때마다 그 피클 다리가 살아 있다고 본다
+      const id = String(u.searchParams.get('id') || PK_DEFAULT)
+      if (!pkValidId(id)) throw bad('피클 id가 올바르지 않습니다')
+      pickleSeen.set(id, Date.now())
+      const mine = (p) => pickleIdOf(p) === id
+      const out = []
+      for (let i = answers.length - 1; i >= 0; i--) if ((answers[i].pickleId || PK_DEFAULT) === id) out.unshift(answers.splice(i, 1)[0])   // 답은 그 카드를 올린 피클에게만
+      return send({ id, answers: out, seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === PICKLE && mine(p) && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, pickleId: id, name: p.name, topic: r.title || r.topic, goal: r.goal, solo: !r.archived && r.people.filter((x) => x.state !== 'left').length === 1, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === 'desk' && isOwner) {
       if (q.method === 'POST') { ack(body.got); return send({ ok: true }) }
@@ -477,9 +538,15 @@ http.createServer(async (q, s) => {
           if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: PLUG_HARNESS(w.harness), mux: '플러그인' }); continue }
           const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
           if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
-          if (!picked.some((y) => y.machine === x.machine && y.key === x.key)) picked.push({ key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux })
+          if (x.machine === PICKLE && picked.some((y) => nrm(y.name) === nrm(x.name) || nrm(sh(y.name)) === nrm(sh(x.name)))) throw bad(`이미 고른 참가자와 같은 이름입니다: ${x.name}`)   // @부르기 혼선(12-09)
+          if (!picked.some((y) => y.machine === x.machine && y.key === x.key)) picked.push({ key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux, ...(x.machine === PICKLE ? { pickleId: x.id } : {}) })
         }
         for (const x of picked) if (x.machine === 'tool') toolName(x.name, picked, { plugin: x.mux !== WEB_MUX })   // 뒤에 온 크루·웹 손님 이름과도 겹치지 않게
+        if (picked.some((x) => x.machine === PICKLE)) {   // 피클을 섞을 때는 @부르기 이름이 겹치지 않게(12-09)
+          const names = picked.filter((x) => x.machine !== TOOL).map((x) => nrm(sh(x.name)))
+          const dup = picked.find((x) => x.machine !== TOOL && names.filter((n) => n === nrm(sh(x.name))).length > 1)
+          if (dup) throw bad(`같은 이름의 참가자가 있습니다: ${dup.name}`)
+        }
         if (isPlugin && picked.some((x) => x.machine === ASIDE)) throw bad('어사이드는 브라우저를 직접 움직여서 방 주인 화면에서만 초대할 수 있습니다', 403)   // 검수 높음 2
         if (isPlugin && !picked.some((x) => x.machine === 'tool')) throw bad('플러그인으로 여는 방에는 나(플러그인 참가자)가 있어야 합니다', 403)
         const r = R.newChat({ who: picked }); r.people.forEach((p, i) => { p.appId = picked[i].appId }); if (isPlugin) r.via = 'plugin'; const tt = String(body.title || '').trim().slice(0, 200); if (tt) r.title = tt; rooms.set(r.id, r); save(r)   // 방 이름은 만들 때 함께(플러그인은 rename 못 함, 재검수 중간 1)
@@ -493,7 +560,7 @@ http.createServer(async (q, s) => {
       const list = await withPickle(), picked = []
       for (const w of who) {
         const m = list.find((x) => x.id === w.machine); if (!m) throw bad(`모르는 컴퓨터: ${w.machine}`)
-        if (m.id === PICKLE) { if (w.mod) throw bad('피클은 진행자가 될 수 없습니다(진행자는 크루 세션)'); const n = w.name || pickleMachine().sessions[0]?.name || '피클'; if (!picked.some((x) => x.key === 'pickle:' + n)) picked.push({ key: 'pickle:' + n, mod: false, name: n, machine: PICKLE }); continue }
+        if (m.id === PICKLE) { if (w.mod) throw bad('피클은 진행자가 될 수 없습니다(진행자는 크루 세션)'); const ps = m.sessions.find((x) => (w.key ? x.key === w.key : x.name === w.name)) || (m.sessions.length === 1 ? m.sessions[0] : null); if (!ps) throw bad(`${w.name || '피클'}: 없는 피클입니다(설정에서 연결했는지 확인해 주세요)`); if (!picked.some((x) => x.key === ps.key)) picked.push({ key: ps.key, mod: false, name: ps.name, machine: PICKLE, pickleId: ps.id }); continue }
         const key = (x) => x.appId || x.sessionId
         let hit = m.sessions.filter((x) => (w.key ? key(x) === w.key : w.sessionId ? x.sessionId === w.sessionId : x.name === w.name))
         if (hit.length > 1 && !w.key) { const on = hit.filter((x) => x.status !== 'resting'); if (on.length === 1) hit = on } // 이름이 같으면 떠 있는 세션
@@ -501,6 +568,11 @@ http.createServer(async (q, s) => {
         if (m.id !== 'local' && !hit[0].bridgeSessionId) throw bad(`${hit[0].name}: 그 세션은 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
         if (m.id === 'local' && !hit[0].appId && m.sessions.filter((x) => x.name === hit[0].name).length > 1) throw bad(`${hit[0].name}: 같은 이름이 여럿이라 초대할 수 없습니다`)
         if (!picked.some((x) => x.machine === m.id && x.key === key(hit[0]))) picked.push({ key: key(hit[0]), mod: !!w.mod, name: hit[0].name, sessionId: hit[0].sessionId, appId: m.id === 'local' ? hit[0].appId || null : null, machine: m.id, bridge: m.id === 'local' ? null : hit[0].bridgeSessionId || null })
+      }
+      if (picked.some((x) => x.machine === PICKLE)) {   // 피클을 섞을 때는 @이름이 겹치지 않게(12-09)
+        const names = picked.filter((x) => x.machine !== TOOL).map((x) => nrm(sh(x.name)))
+        const dup = picked.find((x) => x.machine !== TOOL && names.filter((n) => n === nrm(sh(x.name))).length > 1)
+        if (dup) throw bad(`같은 이름의 참가자가 있습니다: ${dup.name}`)
       }
       if (picked.length < 2) throw bad('서로 다른 세션을 2개 이상 골라 주세요')
       const mi = picked.findIndex((x) => x.mod); if (mi < 0) throw bad('진행자를 한 명 정해 주세요')
@@ -520,7 +592,7 @@ http.createServer(async (q, s) => {
     if (act === 'messages') {
       const lineOf = (m) => { const who = m.by ? r.people.find((x) => x.id === m.by) : null, gid = guestOf(who)
         const name = m.kind === 'owner' ? (settings().owner || '방 주인') : (who?.name || m.from || '안내')
-        const av = who ? (gid ? profiles()['web:' + gid]?.avatar : profiles()[who.machine]?.avatar) || null : null
+        const av = who ? (gid ? profiles()['web:' + gid]?.avatar : pickleIdOf(who) ? pickleAvatar(pickleIdOf(who)) : profiles()[who.machine]?.avatar) || null : null
         const role = m.kind === 'owner' ? 'owner' : m.kind === 'note' ? 'system' : m.kind === 'card' ? 'card' : !who ? 'agent' : who.mux === WEB_MUX ? 'guest' : who.mux === '플러그인' ? 'plugin' : 'agent'
         return { id: m.n, n: m.n, at: new Date(m.at).toISOString(), time: stamp(m.at), sender: sh(name), name, avatar: av, avatar_url: av ? '/api/media/' + av : null, role, kind: m.kind, text: m.kind === 'card' ? `[카드] ${m.card?.title || m.card?.question || m.card?.kind || ''}`.trim() : String(m.text || '') } }
       const meOut = p ? { name: sh(p.name), name_full: p.name, role: guestOf(p) ? 'guest' : 'participant', avatar: (guestOf(p) ? profiles()['web:' + guestOf(p)]?.avatar : null) || null } : { name: settings().owner || '방 주인', role: 'owner', avatar: profiles().owner?.avatar || null }
@@ -573,7 +645,8 @@ http.createServer(async (q, s) => {
         if (w.machine === 'tool') { const name = toolName(w.name, r.people, { plugin: true }); const p = R.chatAdd(r, { key: 'tool:' + name, name, machine: 'tool', harness: PLUG_HARNESS(w.harness), mux: '플러그인' }, (x) => x.mux !== WEB_MUX); if (p) added.push(p); continue }
         const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
         if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
-        const p = R.chatAdd(r, { key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux })
+        if (x.machine === PICKLE && r.people.some((y) => y.state !== 'left' && nrm(sh(y.name)) === nrm(sh(x.name)))) throw bad(`방에 같은 이름의 참가자가 있습니다: ${x.name}`)   // @부르기 혼선(12-09)
+        const p = R.chatAdd(r, { key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux, pickleId: x.machine === PICKLE ? x.id : null })
         if (p) added.push(p)
       }
       save(r); bump(r)
@@ -605,7 +678,7 @@ http.createServer(async (q, s) => {
     if (q.method === 'POST' && isOwner && act === 'answer') { // 방 주인이 피클 카드에 답함 → 다리가 가져가 피클에 전달
       const m = r.messages.find((x) => x.kind === 'card' && x.card?.id === body.card); if (!m) throw bad('없는 카드', 404)
       if (m.card.state !== 'pending' && !(body.action === 'reopen' && m.card.state === 'expired')) throw bad('이미 처리됐거나 만료된 카드입니다')
-      const a = { room: r.id, card: m.card.id, rid: m.card.rid, kind: m.card.kind, option: body.option ?? null, label: null, value: body.value == null ? null : String(body.value).slice(0, 200), action: body.action || 'answer' }
+      const a = { room: r.id, card: m.card.id, rid: m.card.rid, kind: m.card.kind, pickleId: m.card.pickle || PK_DEFAULT, option: body.option ?? null, label: null, value: body.value == null ? null : String(body.value).slice(0, 200), action: body.action || 'answer' }
       if (a.action === 'text' && !['아이디가 기억나지 않아요', '비밀번호를 모르겠어요'].includes(a.value)) throw bad('보낼 수 없는 글입니다')   // 글 단추는 정해진 두 글만
       if (a.option != null) { const o = (m.card.options || m.card.approval_options || []).find((x) => String(x.id) === String(a.option)); if (!o) throw bad('없는 선택지'); a.label = o.label || o.title || String(o.id) }
       answers.push(a); m.card.state = 'sending'; m.card.note = a.label ? `「${a.label}」 보냄` : a.action === 'text' ? `「${a.value}」 보냄` : a.value != null ? '값 입력함' : a.action === 'done' ? '다 했다고 알림' : '보냄'
@@ -614,7 +687,7 @@ http.createServer(async (q, s) => {
     }
     if (!p) throw bad('권한 없음', 403)
     if (q.method === 'POST' && p && p.machine === 'tool' && act === 'post') { R.chatPost(r, p, body.text || ''); save(r); bump(r); pushOrca(r); return send({ ok: true, n: r.messages.length }) } // 플러그인 참가자: 차례 없이 말함
-    if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'card') { upsertCard(r, body); save(r); bump(r); return send({ ok: true }) } // 차례와 상관없이 올림
+    if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'card') { upsertCard(r, body, p); save(r); bump(r); return send({ ok: true }) } // 차례와 상관없이 올림(어느 피클의 카드인지 함께 남긴다)
     if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'aside') { if (r.status === 'done') throw bad('끝난 회의입니다'); if (p.state === 'left') throw bad('방에서 나간 참가자입니다', 403); R.post(r, p.name, body.text || '', 'talk', p.id); keepSrc(r, body.src); save(r); bump(r); return send({ ok: true }) }
     if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'choose') {   // 휴대폰 앱에서 단추를 누름: 그 말을 가진 가장 최근 글의 단추를 눌린 것으로
       const want = String(body.prompt || ''); const m = [...r.messages].reverse().find((x) => x.by === p.id && x.chosen == null && promptsOf(x.text).includes(want))

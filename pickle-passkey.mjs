@@ -223,6 +223,7 @@ export function passkeyStatus() {
   if (!cur) return { active: false, state: 'idle' }
   return {
     id: cur.id,
+    pickleId: cur.pickleId || null,
     active: cur.active,
     state: cur.state,
     qr: cur.qr || null,
@@ -233,14 +234,17 @@ export function passkeyStatus() {
   }
 }
 
-export function startPasskeyLogin({ home = HOME, dir = DIR, onDone, fetchImpl = fetch, timeoutSecs = 180 } = {}) {
+// sessionPath: 이 로그인의 결과를 저장할 세션 파일. 피클을 여럿 연결할 때는 피클 ID마다 다른 파일을 준다
+// (없으면 옛 기본 자리 ~/.agenttalk/pickle-session.json)
+export function startPasskeyLogin({ home = HOME, dir = DIR, onDone, fetchImpl = fetch, timeoutSecs = 180, sessionPath: outPath, pickleId = null } = {}) {
   cancelPasskeyLogin()
   const id = crypto.randomBytes(6).toString('hex')
   const abort = new AbortController()
-  const st = { id, active: true, state: 'preparing', qr: null, done: false, error: null, errorCode: null, msg: null, proc: null, abort, finalizing: false }
+  const st = { id, pickleId, active: true, state: 'preparing', qr: null, done: false, error: null, errorCode: null, msg: null, proc: null, abort, finalizing: false }
   cur = st
   const isMine = () => cur === st
-  const sessionPath = path.join(home, 'pickle-session.json')
+  const sessionPath = outPath || path.join(home, 'pickle-session.json')
+  fs.mkdirSync(path.dirname(sessionPath), { recursive: true, mode: 0o700 })
 
   ;(async () => {
     let bin
@@ -356,8 +360,9 @@ export function startPasskeyLogin({ home = HOME, dir = DIR, onDone, fetchImpl = 
 }
 
 // 터미널(aigit connect pickle)에서도 동일하게 QR을 찍어 로그인
-export async function cliPasskeyLogin({ home = HOME, dir = DIR, timeoutSecs = 180 } = {}) {
-  const sessionPath = path.join(home, 'pickle-session.json')
+export async function cliPasskeyLogin({ home = HOME, dir = DIR, timeoutSecs = 180, sessionPath: outPath } = {}) {
+  const sessionPath = outPath || path.join(home, 'pickle-session.json')
+  fs.mkdirSync(path.dirname(sessionPath), { recursive: true, mode: 0o700 })
   console.log('피클 앱에서 「나의 피클 → 계정 보호 → 패스키 추가」를 먼저 완료하고, PC와 폰 블루투스를 켜 주세요.')
   const abort = new AbortController()
   const onSig = () => abort.abort()
