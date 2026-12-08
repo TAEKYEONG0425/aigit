@@ -127,6 +127,9 @@
 - 이름 `Gemini API`, 아이콘 `gemini`.
 - 상태: `connected`·`running` → 점(연결됨 · 돌고 있음 / 멈춤 / 연결 안 됨). `need === 'key'`면 「키 필요」.
 - 연결 전: `type="password"` 입력창(placeholder 예: `AIza…`) + 「연결」 → `POST api('setup/gemini/key', {key})`. 성공하면 `keyHint`만 보여 주고 입력창은 비운다.
+- 모델 고르기: 목록은 `SET.gemini.models`(또는 `GET /api/setup/gemini`의 `models`)로 **첫 화면부터** 채운다(키로 한 번 확인한 목록이 남아 있다). 목록이 비었을 때만 `model`·`defaultModel` 하나를 보여 준다.
+- **첫 저장에는 `model`을 보내지 않는 편이 안전하다.** 그 키의 목록을 아직 모르는 상태라, 기본 모델이 그 키에 없으면 `models.includes` 검사에 걸려 400이 나고 키도 저장되지 않는다(빠져나갈 길이 없다). 저장 응답의 `models`로 목록을 채운 뒤 고르게 한다.
+- 키가 이미 있을 때 모델 바꾸기: 「모델 바꾸기」 → `POST api('setup/gemini/model', {model})`(키를 다시 넣지 않는다). 응답의 `model`·`models`로 화면을 갱신한다.
 - 연결됨: 「연결 해제」 → `POST api('setup/gemini/disconnect', {})`(또는 공용 `disconnect`).
 - 실패 문장은 서버 `error`를 그대로 보여 준다(한국어·영어 문구는 화면에서 고른 언어로).
 - 초대 목록: `peers?v=2`의 `machine === 'gemini_api'` 세션. 새 대화·참가자 추가는 다른 프로그램 참가자와 같은 길.
