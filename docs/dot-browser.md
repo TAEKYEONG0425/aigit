@@ -146,6 +146,8 @@ aigit status                    # Dots (브라우저): 연결됨 · 돌고 있�
 
 - 화면 자동화라 ChatGPT가 화면 구조를 크게 바꾸면 선택자(`#prompt-textarea`, `[data-message-author-role]`,
   `[data-testid="send-button"]`)를 손봐야 합니다. 다만 상태 확인·입력·보내기·답 읽기가 한 곳에 모여 있어 고칠 곳이 적습니다.
+  답 읽기는 예전 구조(`[data-message-author-role="assistant"]` + `.markdown`)와 2026-12-09 새 구조
+  (`[data-conversation-role="assistant"]` + `[data-response-body]`)를 함께 읽습니다(fallback).
 - 닷 화면이 열려 있는 탭 하나를 계속 씁니다(새 대화를 계속 만들지 않음). 긴 대화가 쌓이면 가끔 새 대화를 열어 주세요.
 - 한 프로필은 한 번에 한 크로미움만 쓸 수 있습니다. `run`이 도는 동안 `login`을 같이 띄우려면 먼저 `빼기`로 멈춥니다.
 - 슬랙·웹 연결과 **동시에** 켜 두어도 됩니다. 방에는 각각 다른 참가자로 뜹니다.

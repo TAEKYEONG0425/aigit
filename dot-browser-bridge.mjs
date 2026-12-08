@@ -168,11 +168,18 @@ const PROBE = `(() => {
   const auth = /\\/auth\\/login/.test(href)
   return { title: title.slice(0, 120), url: href, cf, needLogin: login || auth, logged: composer && !login && !auth, composer }
 })()`
+// chatgpt.com 화면 구조가 2026-12-09에 바뀌었다: 답 메시지가 [data-conversation-role="assistant"], 본문이 [data-response-body]로 온다.
+// 예전 구조([data-message-author-role="assistant"] + .markdown)도 그대로 두고 두 구조를 함께 읽는다(답 0자 방지).
+// 한 번의 querySelectorAll에 두 선택자를 쉼표로 넘기면 브라우저가 문서 순서로 중복 없이 돌려주므로 두 구조가 섞여 있어도 메시지를 두 번 세지 않는다.
+const ANSWER_NODES = '[data-message-author-role="assistant"], [data-conversation-role="assistant"]'   // 답 메시지(답 목록 추출·마지막 답)
+const ANSWER_BODY = ['.markdown', '[data-response-body]']   // 그 안의 답 본문(예전 .markdown이 있으면 그것, 없으면 새 본문)
+const bodyQuery = (v) => ANSWER_BODY.map((s) => `${v}.querySelector(${JSON.stringify(s)})`).join(' || ')
+const ANSWER_STOP = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label*="중지"]'   // 아직 만드는 중(스트리밍) 표시
 const READ = `(() => {
-  const nodes = [...document.querySelectorAll('[data-message-author-role="assistant"]')]
+  const nodes = [...document.querySelectorAll(${JSON.stringify(ANSWER_NODES)})]
   const last = nodes[nodes.length - 1]
-  const body = last ? (last.querySelector('.markdown') || last) : null
-  const stop = !!document.querySelector('[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label*="중지"]')
+  const body = last ? (${bodyQuery('last')} || last) : null
+  const stop = !!document.querySelector(${JSON.stringify(ANSWER_STOP)})
   const errEl = document.querySelector('[data-testid="error-message"], .text-token-text-error')
   const login = !!document.querySelector('button[data-testid="login-button"], a[data-testid="login-button"]')
   return { count: nodes.length, text: body ? (body.innerText || '').trim() : '', stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
@@ -408,6 +415,8 @@ async function login(argv = []) {
     throw new Error('30분 안에 로그인이 확인되지 않았습니다')
   } finally { await b.close() }
 }
+
+export { READ }   // 시험이 가짜 DOM 위에서 그대로 돌려 새 화면 구조를 읽는지 본다
 
 export function parseCookies(raw) {   // 쿠키 값은 프로필에 넣을 때만 쓰고, 기록·상태 파일에는 남기지 않는다(시험이 확인)
   let j; try { j = JSON.parse(raw) } catch { throw new Error('JSON을 읽지 못했습니다. 다른 브라우저에서 내보낸 쿠키 파일(JSON)이 필요합니다.') }
