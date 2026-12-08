@@ -3,7 +3,7 @@
 // 참가자: aigit wait <초대코드> | say <초대코드>(글은 표준 입력) | pass | leave | reach  (--once: 올리고 바로 끝, 오르카 참가자용)
 // 플러그인: aigit rooms | new <에이전트,…> [첫 글] | post <방> <글> | read <방> [번호] [초] | join <방> | out <방> | mcp
 // 방 주인: aigit open | peers | show <방> | tell <방> <글> | end <방> | desk | call --topic … --goal … --mod … --who 이름,이름@pc
-// 설치: aigit setup | connect <muse|aside|pickle> | status | uninstall  (setup.mjs)
+// 설치: aigit setup | connect <muse|aside|pickle|dots|dotbrowser> | status | uninstall  (setup.mjs)
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
