@@ -171,8 +171,12 @@ const PROBE = `(() => {
 // chatgpt.com 화면 구조가 2026-12-09에 바뀌었다: 답 메시지가 [data-conversation-role="assistant"], 본문이 [data-response-body]로 온다.
 // 예전 구조([data-message-author-role="assistant"] + .markdown)도 그대로 두고 두 구조를 함께 읽는다(답 0자 방지).
 // 한 번의 querySelectorAll에 두 선택자를 쉼표로 넘기면 브라우저가 문서 순서로 중복 없이 돌려주므로 두 구조가 섞여 있어도 메시지를 두 번 세지 않는다.
-const ANSWER_NODES = '[data-message-author-role="assistant"], [data-conversation-role="assistant"]'   // 답 메시지(답 목록 추출·마지막 답)
-const ANSWER_BODY = ['.markdown', '[data-response-body]']   // 그 안의 답 본문(예전 .markdown이 있으면 그것, 없으면 새 본문)
+// 닷 직통(codex-web) 화면(12-09 실측): 방 주인 글 행은 article.message-row.self, 닷 답변 행은 article.message-row[data-dot-message="true"],
+// 답 본문은 그 행 안 .message-bubble-content 다. 같은 행에 타임스탬프([data-message-timestamp])·복사/평가 단추가 붙어 있어
+// 행 전체 글을 읽으면 시각·단추 글이 답에 섞인다. 그래서 본문 칸을 먼저 찾고, 없을 때만 행 글에서 UI를 빼고 읽는다.
+const ANSWER_NODES = '[data-message-author-role="assistant"], [data-conversation-role="assistant"], article.message-row[data-dot-message="true"]'   // 답 메시지(답 목록 추출·마지막 답)
+const ANSWER_BODY = ['.message-bubble-content', '.markdown', '[data-response-body]']   // 그 안의 답 본문(닷 직통 본문 → 예전 .markdown → 새 본문)
+const SKIP_IN = 'button, svg, script, style, noscript, textarea, input, select, option, img, video, audio, [aria-hidden="true"], [data-message-timestamp]'   // 답 글에서 빼는 UI(단추·타임스탬프 등)
 const ANSWER_STOP = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label*="중지"]'   // 아직 만드는 중(스트리밍) 표시
 // 새 화면(12-09)은 답 칸이 「ChatGPT said:」 제목(h4)만이고 본문 [data-response-body]는 그 부모(말풍선) 안 형제에 있다.
 // 답 칸 안만 조회하면 「ChatGPT said:」(13자)만 읽히므로, 같은 말풍선(부모) 안에서도 본문을 찾는다.
@@ -189,6 +193,8 @@ const READ = `(() => {
       if (!p.getAttribute) break
       const role = p.getAttribute('data-conversation-role') || p.getAttribute('data-message-author-role')
       if (role === 'user') return true
+      const cls = String(p.getAttribute('class') || '').split(/\\s+/)
+      if (cls.includes('message-row') && cls.includes('self')) return true   // 닷 직통의 방 주인 글 행(article.message-row.self)
     }
     return false
   }
@@ -217,22 +223,59 @@ const READ = `(() => {
   const SKIP_TAG = /^(?:BUTTON|SVG|SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|SELECT|OPTION|IMG|VIDEO|AUDIO)$/
   const clean = (t) => String(t || '').replace(/\\u00a0/g, ' ').split('\\n').map((l) => l.trim()).filter((l) => l && !HEAD.test(l) && !UI.test(l)).join('\\n').trim()
   const unwrap = (el) => { let e = el; for (let d = 0; d < 3 && e.children && e.children.length === 1; d++) e = e.children[0]; return e }   // 한 줄짜리 껍데기는 벗긴다
+  // 답 글에서 타임스탬프·단추·숨김 요소의 글을 뺀다. 문서 안 요소는 복사본에서 그 부분을 지우고 읽고(레이아웃 그대로),
+  // 복사본을 못 만드는 시험용 DOM에서는 그 부분의 글을 빼는 방식으로 같은 결과를 낸다.
+  // 주의: 떼어낸 복사본은 레이아웃이 없어 innerText가 textContent로 떨어져 문단·목록 줄바꿈이 사라진다(문단끼리 붙음).
+  // 그래서 복사본을 화면 밖에 잠깐 붙여 실제 레이아웃대로 읽고 곧바로 뗀다.
+  const SKIP_IN = ${JSON.stringify(SKIP_IN)}
+  const pureText = (el) => {
+    if (!el) return ''
+    const doc = el.ownerDocument
+    let c = el
+    if (typeof el.cloneNode === 'function') {
+      try {
+        c = el.cloneNode(true)
+        for (const x of c.querySelectorAll(SKIP_IN)) { try { x.remove() } catch {} }
+        for (const x of [c, ...(c.querySelectorAll ? c.querySelectorAll('[id]') : [])]) { try { x.removeAttribute('id') } catch {} }   // 붙이는 동안 id가 겹치지 않게
+      } catch { c = el }
+    }
+    let t = '', host = null
+    if (c !== el && doc && doc.body && doc.createElement) {
+      try {
+        host = doc.createElement('div')
+        host.setAttribute('aria-hidden', 'true')
+        host.style.cssText = 'position:fixed;left:-100000px;top:0;width:720px;opacity:0;pointer-events:none;'
+        host.appendChild(c)
+        doc.body.appendChild(host)
+        t = c.innerText ?? c.textContent ?? ''
+      } catch { t = '' }
+      try { host && host.remove() } catch {}
+    }
+    if (!t && c !== el) t = c.innerText ?? c.textContent ?? ''   // 붙이지 못한 환경(시험용 DOM 등): 줄바꿈은 포기하고 글만
+    if (!t && c === el) {
+      t = el.innerText || ''
+      for (const x of el.querySelectorAll(SKIP_IN)) { const s = String(x.innerText || '').trim(); if (s) t = t.split(s).join('') }
+    }
+    return clean(t)
+  }
   const blocksIn = (scope) => {
-    if (scope === last && !(scope.children && scope.children.length)) return clean(scope.innerText)   // 답 칸 자체가 글이면 그 글
+    if (scope === last && !(scope.children && scope.children.length)) return pureText(scope)   // 답 칸 자체가 글이면 그 글
     const out = []
     for (const k of [...(scope.children || [])]) {
       if (k === last) continue
       if (scope !== last && !after(last, k)) continue   // 답 칸 뒤에 오는 블록만
       if (inUser(k) || nodes.includes(k) || SKIP_TAG.test(String(k.tagName || ''))) continue
       if (k.getAttribute('aria-hidden') === 'true') continue
+      if (k.getAttribute('data-message-timestamp') != null) continue   // 시각 표시는 답 글이 아니다
+      if (k.matches && k.matches(SKIP_IN)) continue
       const e = unwrap(k)
       if (inUser(e) || nodes.includes(e) || SKIP_TAG.test(String(e.tagName || ''))) continue
-      const t = clean(e.innerText)
+      const t = pureText(e)
       if (t) out.push(t)
     }
     return out.join('\\n\\n').trim()
   }
-  let text = body ? (body.innerText || '').trim() : ''
+  let text = body ? pureText(body) : ''
   if (last && !text) {
     let scope = last
     for (let d = 0; scope && d < 5; d++, scope = scope.parentElement) {
@@ -244,7 +287,7 @@ const READ = `(() => {
   const stop = !!document.querySelector(${JSON.stringify(ANSWER_STOP)})
   const errEl = document.querySelector('[data-testid="error-message"], .text-token-text-error')
   const login = !!document.querySelector('button[data-testid="login-button"], a[data-testid="login-button"]')
-  return { count: nodes.length, text: text || (last ? clean(last.innerText) : ''), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
+  return { count: nodes.length, text: text || (last ? pureText(last) : ''), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
 })()`
 const FOCUS = `(() => {
   const el = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea[data-testid="prompt-textarea"], textarea')

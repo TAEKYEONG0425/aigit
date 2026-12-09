@@ -273,6 +273,84 @@ test('닷 화면: 표식 있는 본문([data-response-body])이 있으면 그쪽
   assert.equal(runRead(root).text, '표식 있는 본문')
 })
 
+// ---- 닷 직통(codex-web) 실제 DOM(12-09 실측): 방 주인 글은 article.message-row.self, 닷 답변은
+// article.message-row[data-dot-message="true"], 본문은 그 안 .message-bubble-content.
+// 같은 행에 [data-message-timestamp] 시각과 복사/평가 단추가 붙어 있어 행 글을 통째로 읽으면 섞인다.
+const codexRow = ({ self = false, body = null, stamp = '오후 2:31' } = {}) => {
+  const row = new El('article', self ? { class: 'message-row self' } : { class: 'message-row', 'data-dot-message': 'true' })
+  const bubble = new El('div', { class: 'message-bubble' })
+  if (body != null) bubble.add(new El('div', { class: 'message-bubble-content' }, body))
+  bubble.add(new El('div', { 'data-message-timestamp': '2026-12-09T05:31:00.000Z' }, stamp))
+  const actions = new El('div', { class: 'message-actions' })
+  actions.add(new El('button', { 'aria-label': 'Copy' }, 'Copy'), new El('button', { 'aria-label': 'Good response' }, 'Good response'))
+  bubble.add(actions)
+  row.add(bubble)
+  return row
+}
+
+test('닷 직통(codex-web) 화면: article.message-row 행에서 .message-bubble-content만 읽고 시각·단추는 뺀다', () => {
+  const root = new El('main')
+  const list = new El('div', { class: 'message-list' })
+  list.add(
+    codexRow({ self: true, body: '초록등대 739 알려 줘' }),
+    codexRow({ body: '첫 번째 답입니다' }),
+    codexRow({ self: true, body: '오늘 대구 날씨는?' }),
+    codexRow({ body: '초록등대 739' }),   // 실제 화면 검증에서 읽힌 마지막 답
+  )
+  root.add(list)
+
+  const r = runRead(root)
+  assert.equal(r.count, 2, '닷 답변 행만 센다(방 주인 글 행 article.message-row.self는 빼고)')
+  assert.equal(r.text, '초록등대 739', '마지막 답의 .message-bubble-content 글')
+  assert.doesNotMatch(r.text, /오후 2:31|Copy|Good response|날씨는|알려 줘/, '시각·단추·방 주인 글은 답 본문이 아니다')
+  assert.equal(r.stop, false)
+
+  root.add(new El('button', { 'data-testid': 'stop-button' }))
+  assert.equal(runRead(root).stop, true, '닷 직통 화면에서도 스트리밍(중지 단추)을 감지한다')
+})
+
+test('닷 직통 화면: 본문 칸(.message-bubble-content)이 없으면 행 글에서 시각·단추를 빼고 읽는다', () => {
+  const root = new El('main')
+  const row = new El('article', { class: 'message-row', 'data-dot-message': 'true' })
+  row.add(
+    new El('div', { class: 'body' }, '본문이 행 안에 바로 옵니다'),
+    new El('span', { 'data-message-timestamp': '2026-12-09T05:31:00.000Z' }, '오후 2:31'),
+    new El('button', { 'aria-label': 'Copy' }, 'Copy'),
+  )
+  root.add(row)
+
+  const r = runRead(root)
+  assert.equal(r.text, '본문이 행 안에 바로 옵니다')
+  assert.doesNotMatch(r.text, /오후 2:31|Copy/)
+})
+
+test('닷 직통 화면: 새 답 행이 생기면 답 턴 수 변화로, 같은 행이 자라면 글 변화로 시작을 잡는다', () => {
+  const root = new El('main')
+  const list = new El('div', { class: 'message-list' })
+  list.add(codexRow({ self: true, body: '질문' }), codexRow({ body: '첫 번째 답' }))
+  root.add(list)
+  const before = runRead(root)
+  assert.equal(before.count, 1)
+  assert.equal(before.text, '첫 번째 답')
+
+  root.add(codexRow({ self: true, body: '두 번째 질문' }), codexRow({ body: '' }))   // 새 답 행: 본문이 아직 비었다
+  const started = runRead(root)
+  assert.equal(started.count, 2, '새 답 행이 생기면 답 턴 수가 는다')
+  assert.equal(started.text, '', '본문이 비면 「ChatGPT said:」 같은 껍데기 대신 빈 글')
+  assert.equal(answerChanged(before, started), true, '답 턴 수 변화로 새 답 시작을 잡는다')
+
+  const grown = (() => {   // 마지막 답 행의 말풍선에 본문이 붙은 상태
+    const r2 = new El('main')
+    const l2 = new El('div', { class: 'message-list' })
+    l2.add(codexRow({ self: true, body: '질문' }), codexRow({ body: '첫 번째 답' }), codexRow({ self: true, body: '두 번째 질문' }), codexRow({ body: '두 번째 답입니다' }))
+    r2.add(l2)
+    return runRead(r2)
+  })()
+  assert.equal(grown.text, '두 번째 답입니다')
+  assert.equal(answerChanged(started, grown), true, '답 턴 수는 그대로여도 본문이 차면 변화')
+  assert.equal(answerChanged(grown, { ...grown }), false, '같은 화면을 다시 읽으면 변화 없음(조용해지면 완료)')
+})
+
 // 완료 판정: 본문 표식 개수가 그대로여도(닷 화면) 최신 답 턴 수·글 변화로 시작을 잡는다.
 test('완료·변화 판정: 본문 표식 개수만이 아니라 답 턴 수·답 글·스트리밍 변화를 함께 본다', () => {
   const base = { count: 1, text: '첫 번째 답', stop: false }
