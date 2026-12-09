@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, spawnSync } from 'node:child_process'; import vm from 'node:vm'
-import { parseCookies, READ } from '../dot-browser-bridge.mjs'
+import { parseCookies, READ, SEND_TARGET, DRAFT, submit } from '../dot-browser-bridge.mjs'
 
 const D = path.resolve(import.meta.dirname, '..'), nap = (ms) => new Promise((k) => setTimeout(k, ms))
 
@@ -103,18 +103,37 @@ class El {
   constructor(tag, attrs = {}, text = '') {
     this.tagName = String(tag || 'div').toUpperCase(); this.attrs = attrs; this.text = text
     this.classes = new Set(String(attrs.class || '').split(/\s+/).filter(Boolean)); this.children = []
+    this.parentElement = null
   }
-  add(...kids) { for (const k of kids) this.children.push(k); return this }
+  add(...kids) { for (const k of kids) { k.parentElement = this; this.children.push(k) } return this }
   *walk() { for (const c of this.children) { yield c; yield* c.walk() } }
   all() { return [...this.walk()] }
   querySelectorAll(sel) { const parts = selParts(sel); return this.all().filter((el) => parts.some((p) => matches(el, p))) }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null }
+  contains(el) { for (let p = el; p; p = p.parentElement) if (p === this) return true; return false }
+  path() { const p = []; for (let n = this; n; n = n.parentElement) p.unshift(n); return p }
+  compareDocumentPosition(other) {   // 표준 값: FOLLOWING=4, PRECEDING=2, CONTAINS=8, CONTAINED_BY=16
+    if (!other || other === this) return 0
+    if (this.contains(other)) return 20
+    if (other.contains(this)) return 10
+    const a = this.path(), b = other.path()
+    if (a[0] !== b[0]) return 1
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) {
+      const sibs = a[i].parentElement.children
+      return sibs.indexOf(a[i]) < sibs.indexOf(b[i]) ? 4 : 2
+    }
+    return 0
+  }
+  getBoundingClientRect() { return this.rect || { left: 0, top: 0, width: 0, height: 0 } }
+  scrollIntoView() {}
   get innerText() { return this.text + this.children.map((c) => c.innerText).join('') }
 }
-const runRead = (root) => vm.runInNewContext(READ, {
+const runScript = (src, root) => vm.runInNewContext(src, {
   document: { title: 'ChatGPT', readyState: 'complete', querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s) },
   location: { href: 'https://chatgpt.com/' },
 })
+const runRead = (root) => runScript(READ, root)
 
 // 새 구조(2026-12-09): 답시지 [data-conversation-role="assistant"], 본문 [data-response-body]. 예전 구조와 함께 읽는다
 test('새 화면 구조([data-conversation-role]/[data-response-body])에서도 답 목록·마지막 답·스트리밍을 읽는다', () => {
@@ -156,4 +175,116 @@ test('두 구조가 섞여 있어도 같은 답을 두 번 세지 않고, 본문
   const r = runRead(root)
   assert.equal(r.count, 2, '두 선택자에 같이 걸리는 답은 한 번만 센다')
   assert.equal(r.text, '본문 칸 없는 답', '본문 선택자가 없으면 답 칸 자체의 글')
+})
+
+// 새 화면(12-09)의 실제 구조: 답 칸([data-conversation-role="assistant"])은 「ChatGPT said:」 제목(h4)만이고,
+// 본문([data-response-body])은 그 부모(말풍선) 안 형제로 온다. 답 칸 안만 찾으면 「ChatGPT said:」(13자)만 읽힌다.
+test('새 화면: h4 답 칸만 있고 본문은 부모(말풍선) 안 형제에 있어도 본문을 읽는다', () => {
+  const root = new El('main')
+  const userTurn = new El('div', { 'data-conversation-role': 'user' })
+  userTurn.add(new El('div', { 'data-response-body': '' }, '첫 질문이야'))
+  const turn = new El('div', { class: 'assistant-turn' })
+  turn.add(
+    new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'),
+    new El('div', { 'data-response-body': '' }, '실제 답변 본문입니다'),
+  )
+  root.add(userTurn, turn)
+
+  const r = runRead(root)
+  assert.equal(r.count, 1, '답 칸(h4) 하나만 센다(방 주인 글은 빼고)')
+  assert.equal(r.text, '실제 답변 본문입니다', '부모 안 [data-response-body]의 본문을 읽는다')
+  assert.doesNotMatch(r.text, /ChatGPT said:/, '제목만 읽으면 안 된다')
+})
+
+test('새 화면: 앞선 답까지 든 넓은 그릇에서는 앞 답을 이번 답으로 읽지 않는다', () => {
+  const root = new El('main')
+  const convo = new El('div', { class: 'conversation' })
+  const first = new El('div', { 'data-conversation-role': 'assistant' })
+  first.add(new El('div', { 'data-response-body': '' }, '첫 번째 답'))
+  const userTurn = new El('div', { 'data-conversation-role': 'user' })
+  userTurn.add(new El('div', { 'data-response-body': '' }, '두 번째 질문'))
+  const turn = new El('div', { class: 'assistant-turn' })
+  turn.add(new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'))   // 이번 답: 본문이 아직 없다
+  convo.add(first, userTurn, turn)
+  root.add(convo)
+
+  const r = runRead(root)
+  assert.equal(r.count, 2)
+  assert.doesNotMatch(r.text, /첫 번째 답|두 번째 질문/, '앞선 답·방 주인 글을 이번 답으로 읽지 않는다')
+  assert.equal(r.text, 'ChatGPT said:', '본문을 못 찾으면 답 칸 글 그대로(예전 동작)')
+})
+
+test('새 화면: 같은 그릇에 방 주인 글 본문이 있어도 답으로 읽지 않는다', () => {
+  const root = new El('main')
+  const box = new El('div', { class: 'bubble' })
+  const u = new El('div', { 'data-conversation-role': 'user' })
+  u.add(new El('div', { 'data-response-body': '' }, '방 주인 질문'))
+  box.add(u, new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'))
+  root.add(box)
+
+  const r = runRead(root)
+  assert.doesNotMatch(r.text, /방 주인 질문/, 'role=user 안의 본문은 답 본문이 아니다')
+})
+
+// ---- 보내기: 새 화면의 보내기 단추는 b.click()만으로는 안 눌리고 초안만 남는다(12-09).
+// 좌표를 구해 CDP 실제 마우스 이벤트로 누르고 초안이 비었는지로 확인, 안 되면 Enter(text:'\r')로 대체한다.
+function screen({ button = true, disabled = false, mouseSends = true, enterSends = true } = {}) {
+  const root = new El('main')
+  const composer = new El('div', { contenteditable: 'true' }, '보낼 글')
+  root.add(composer)
+  if (button) {
+    const b = new El('button', { 'aria-label': 'Send' })
+    b.rect = { left: 100, top: 200, width: 40, height: 40 }   // 가운데 (120, 220)
+    if (disabled) b.disabled = true
+    root.add(b)
+  }
+  const calls = []
+  const page = {
+    calls, root, composer,
+    async evaluate(src) { return runScript(src, root) },
+    async call(method, params = {}) {
+      calls.push({ method, params })
+      if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased' && mouseSends) composer.text = ''
+      if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown' && enterSends) composer.text = ''
+      return {}
+    },
+  }
+  return page
+}
+
+test('보내기: 단추 좌표를 구해 CDP 마우스(mousePressed/mouseReleased)로 누르고 초안이 비면 전송 성공', async () => {
+  const p = screen()
+  const t0 = runScript(SEND_TARGET, p.root)
+  assert.deepEqual(JSON.parse(JSON.stringify(t0)), { ok: true, x: 120, y: 220 }, '보내기 단추 가운데 좌표')
+  const r = await submit(p)
+  assert.equal(r.sent, true); assert.equal(r.how, 'mouse')
+  const types = p.calls.filter((c) => c.method === 'Input.dispatchMouseEvent').map((c) => c.params.type)
+  assert.deepEqual(types, ['mouseMoved', 'mousePressed', 'mouseReleased'], '실제 마우스 이벤트로 누른다')
+  for (const c of p.calls.filter((c) => c.method === 'Input.dispatchMouseEvent')) assert.deepEqual({ x: c.params.x, y: c.params.y }, { x: 120, y: 220 })
+  assert.equal(p.calls.filter((c) => c.method === 'Input.dispatchKeyEvent').length, 0, '마우스로 전송되면 Enter를 누르지 않는다')
+  assert.equal(p.composer.innerText, '', '초안이 비었다')
+})
+
+test('보내기: 단추가 없거나 잠겨 있으면 Enter 경로(keyDown text \\r)로 보낸다', async () => {
+  for (const opt of [{ button: false }, { disabled: true }]) {
+    const p = screen(opt)
+    assert.equal(runScript(SEND_TARGET, p.root).ok, false, '좌표를 못 구한다')
+    const r = await submit(p)
+    assert.equal(r.how, 'enter'); assert.equal(r.sent, true)
+    assert.equal(p.calls.filter((c) => c.method === 'Input.dispatchMouseEvent').length, 0, '단추를 못 찾으면 마우스를 쏘지 않는다')
+    const down = p.calls.find((c) => c.method === 'Input.dispatchKeyEvent' && c.params.type === 'keyDown')
+    assert.equal(down.params.key, 'Enter'); assert.equal(down.params.windowsVirtualKeyCode, 13)
+    assert.equal(down.params.text, '\r', '새 화면은 keyDown에 text:\\r이 있어야 전송된다')
+  }
+})
+
+test('보내기: 단추를 눌러도 초안이 남으면 Enter로 대체하고, 그래도 안 되면 보내지 못했다고 알린다', async () => {
+  const p = screen({ mouseSends: false })
+  const r = await submit(p)
+  assert.equal(r.how, 'enter'); assert.equal(r.sent, true, '마우스가 안 되면 Enter로 보낸다')
+  assert.ok(p.calls.some((c) => c.method === 'Input.dispatchMouseEvent'))
+
+  const p2 = screen({ mouseSends: false, enterSends: false })
+  const r2 = await submit(p2)
+  assert.deepEqual({ sent: r2.sent, how: r2.how }, { sent: false, how: 'enter' }, '초안이 안 비면 전송 실패로 남긴다')
 })
