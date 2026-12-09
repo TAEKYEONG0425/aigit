@@ -77,6 +77,28 @@ export const pickleLogged = (id = DEFAULT_ID) => connected(HOME, id)
 export const dotsReady = () => { try { return !!JSON.parse(fs.readFileSync(path.join(HOME, 'dots.json'), 'utf8')).channel } catch { return false } }
 // 닷 브라우저(12-09): 다리(dot-browser-bridge.mjs)가 남긴 로그인 상태만 읽는다(쿠키 값은 그 파일에 없다)
 export const dotBrowserState = () => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'dot-browser', 'state.json'), 'utf8')) } catch { return null } }
+// ---- 닷 브라우저 이름(12-09): 「닷」 대신 방에서 부를 이름(예: 병석). 설정 파일 ~/.agenttalk/dot-browser.json의 name ----
+export const DOT_NAME_DEFAULT = '닷'
+export const DOT_NAME_MAX = 24
+export const dotBrowserConfig = () => { try { const j = JSON.parse(fs.readFileSync(path.join(HOME, 'dot-browser.json'), 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {} } catch { return {} } }
+export const dotBrowserName = () => { const n = String(dotBrowserConfig().name || '').trim(); return n || DOT_NAME_DEFAULT }
+// 이름을 바꾼다: 설정 파일의 다른 항목(url 등)은 그대로 두고 name만 바꾼다. 다리는 이 파일을 다시 읽어 다시 띄우지 않고 바로 반영한다.
+// 다리가 멈춰 있어도 설정 화면·초대 목록이 새 이름을 보이도록 state.json의 name도 함께 고친다(로그인 상태·계정은 건드리지 않는다).
+export function setDotBrowserName(raw) {
+  const name = String(raw ?? '').trim()
+  if (!name) throw new Error('이름이 비어 있습니다. 방에서 부를 이름을 적어 주세요.')
+  if ([...name].length > DOT_NAME_MAX) throw new Error(`이름은 ${DOT_NAME_MAX}자까지입니다.`)
+  if (/[\r\n\t]/.test(name)) throw new Error('이름에는 줄바꿈이나 탭을 넣을 수 없습니다.')
+  const f = path.join(HOME, 'dot-browser.json'), cfg = dotBrowserConfig()
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(f + '.tmp', JSON.stringify({ ...cfg, name }), { mode: 0o600 }); fs.renameSync(f + '.tmp', f)
+  const sf = path.join(HOME, 'dot-browser', 'state.json')
+  try {
+    const st = JSON.parse(fs.readFileSync(sf, 'utf8'))
+    if (st && st.name !== name) { fs.writeFileSync(sf + '.tmp', JSON.stringify({ ...st, name }), { mode: 0o600 }); fs.renameSync(sf + '.tmp', sf) }
+  } catch {}
+  return { name, max: DOT_NAME_MAX }
+}
 const dotbReady = () => dotBrowserState()?.status === 'ready'
 export const geminiReady = () => !!readKey(HOME)   // Gemini API 키가 파일(0600)에 있으면 준비됨. 원문은 읽어서 쓰지 않는다
 
@@ -367,6 +389,7 @@ export async function statusData() {
     if (k === 'dotbrowser') {   // 닷 브라우저: 크로미움 프로필에 로그인이 있어야 돌 수 있다(설정 화면이 재로그인 안내를 보여 준다)
       const st = db?.status
       return { label: SERVICES[k].label, connected: installed(k), running: running(k), ready: st === 'ready', state: st || null, at: db?.at || null, profile: path.join(HOME, 'dot-browser'),
+        name: String(db?.name || '').trim() || dotBrowserName(), nameMax: DOT_NAME_MAX,   // 방에서 부를 이름(설정 화면이 입력칸에 채운다)
         need: st === 'ready' ? null : 'login',
         why: st === 'ready' ? null : st === 'cloudflare' ? 'Cloudflare 확인이 필요합니다. 서버에서 login으로 한 번 열어 주세요.' : '크로미움 프로필에 로그인이 없습니다. 서버에서 login 또는 import-session으로 넣어 주세요.' }
     }

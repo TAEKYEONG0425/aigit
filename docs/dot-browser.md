@@ -92,7 +92,8 @@ aigit status                    # Dots (브라우저): 연결됨 · 돌고 있�
 
 화면에서는 **설정 → 에이전트 → ChatGPT Dots** 줄의 **「브라우저로(상시)」** 또는 바로 아래 **Dots - 브라우저** 줄의
 **연결**을 누릅니다. 같은 줄에서 **상태(연결됨·멈춤·재로그인 필요)** 를 보고 **빼기**로 멈춥니다.
-로그인이 안 되어 있으면 「로그인 방법」 안내가 뜹니다.
+로그인이 안 되어 있으면 「로그인 방법」 안내가 뜹니다. 같은 영역의 **이름 입력칸과 「이름 저장」** 으로 「닷」 대신
+방에서 부를 이름(예: 병석)을 바꿀 수 있습니다(1~24자, 빈 이름은 저장되지 않음). 다시 연결하지 않아도 바로 반영됩니다.
 
 - 초대 목록(`peers?v=2`)에 **`닷 - Dot 브라우저`** 로 뜹니다. 방에서 `@닷`으로 부르거나, 방 주인이 `@` 없이 말하면
   다른 참가자와 함께 차례를 받습니다.
@@ -127,6 +128,10 @@ aigit status                    # Dots (브라우저): 연결됨 · 돌고 있�
 { "url": "https://chatgpt.com/g/g-…-dot", "name": "닷" }
 ```
 
+설정 파일의 `name`은 설정 화면의 이름 입력칸(`POST /api/setup/dotb/name`)으로도 바꿀 수 있습니다.
+다리(`run`)는 이 파일을 mtime으로 다시 읽으므로 **다시 띄우지 않아도** 다음 확인(3초 안)에 새 이름으로 상태 파일을
+다시 쓰고, 초대 목록·방에는 「이름 - Dot 브라우저」로 뜁니다. `DOT_BROWSER_NAME` 환경 변수가 있으면 그 값이 우선입니다.
+
 ## 6. 서버 API
 
 `GET /api/dot-browser` (방 주인 열쇠) — 이 다리가 맡을 자리:
@@ -139,8 +144,17 @@ aigit status                    # Dots (브라우저): 연결됨 · 돌고 있�
 
 ```json
 { "label": "Dots (브라우저)", "connected": true, "running": true, "ready": true,
-  "state": "ready", "at": 1765…, "profile": "/home/ubuntu/.agenttalk/dot-browser", "need": null, "why": null }
+  "state": "ready", "at": 1765…, "profile": "/home/ubuntu/.agenttalk/dot-browser", "need": null, "why": null,
+  "name": "병석", "nameMax": 24 }
 ```
+
+`POST /api/setup/dotb/name` (방 주인 열쇠) — `{ "name": "병석" }`:
+
+- 앞뒤 공백을 빼고 1~24자(코드 포인트)만 받습니다. 빈 이름·줄바꿈·너무 긴 이름은 `400`입니다.
+- `~/.agenttalk/dot-browser.json`의 `name`만 바꾸고 `url` 등 다른 항목은 그대로 둡니다(파일 0600). 다리가 멈춰 있어도
+  설정 화면·초대 목록이 새 이름을 보이도록 `dot-browser/state.json`의 `name`도 함께 고칩니다(로그인 상태·계정은 그대로).
+- 방에 이미 들어와 있는 닷 자리 이름을 「이름 - Dot 브라우저」로 바꿉니다(피클 이름 바꾸기와 같음).
+- 응답: `{ "ok": true, "name": "병석", "max": 24 }`
 
 ## 7. 한계
 
