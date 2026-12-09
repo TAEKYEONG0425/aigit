@@ -211,7 +211,7 @@ test('새 화면: 앞선 답까지 든 넓은 그릇에서는 앞 답을 이번 
   const r = runRead(root)
   assert.equal(r.count, 2)
   assert.doesNotMatch(r.text, /첫 번째 답|두 번째 질문/, '앞선 답·방 주인 글을 이번 답으로 읽지 않는다')
-  assert.equal(r.text, 'ChatGPT said:', '본문을 못 찾으면 답 칸 글 그대로(예전 동작)')
+  assert.equal(r.text, '', '본문을 못 찾고 머리말만 남으면 빈 글로 둔다(머리말을 답으로 올리지 않는다)')
 })
 
 test('새 화면: 같은 그릇에 방 주인 글 본문이 있어도 답으로 읽지 않는다', () => {
@@ -291,7 +291,8 @@ test('닷 화면: 머리말만 읽히던 상태에서 본문이 붙으면 변화
   root.add(turn)
   const before = runRead(root)
   assert.equal(before.count, 1)
-  assert.doesNotMatch(before.text, /본문/, '본문이 아직 없다')
+  assert.equal(before.text, '', '머리말만 있을 때는 빈 글(「ChatGPT said:」를 답으로 올리지 않는다)')
+  assert.doesNotMatch(before.text, /ChatGPT said:/)
 
   turn.add(new El('div', { class: 'bubble' }, '이제 본문이 왔습니다'))
   const now = runRead(root)

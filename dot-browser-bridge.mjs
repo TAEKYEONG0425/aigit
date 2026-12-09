@@ -244,7 +244,7 @@ const READ = `(() => {
   const stop = !!document.querySelector(${JSON.stringify(ANSWER_STOP)})
   const errEl = document.querySelector('[data-testid="error-message"], .text-token-text-error')
   const login = !!document.querySelector('button[data-testid="login-button"], a[data-testid="login-button"]')
-  return { count: nodes.length, text: text || (last ? (last.innerText || '').trim() : ''), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
+  return { count: nodes.length, text: text || (last ? clean(last.innerText) : ''), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
 })()`
 const FOCUS = `(() => {
   const el = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea[data-testid="prompt-textarea"], textarea')
