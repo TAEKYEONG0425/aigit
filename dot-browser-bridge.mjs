@@ -178,6 +178,9 @@ const ANSWER_STOP = '[data-testid="stop-button"], button[aria-label="Stop stream
 // 답 칸 안만 조회하면 「ChatGPT said:」(13자)만 읽히므로, 같은 말풍선(부모) 안에서도 본문을 찾는다.
 // 다만 부모가 여러 차례(앞선 답·방 주인 글)를 담은 넓은 그릇이면 앞선 글을 이번 답으로 잘못 읽을 수 있으므로
 // ① 앞선 답이 든 조상은 쓰지 않고 ② 방 주인 글(role=user) 안의 본문은 건너뛰고 ③ last 뒤에 오는 본문을 먼저 고른다.
+// 닷 직통 화면(chatgpt.com/dots, 12-09)은 한술 더 떠서 본문에 [data-response-body]·.markdown 같은 표식이 아예 없다.
+// 답 칸에는 「ChatGPT said:」 머리말만 있고 본문은 옆 형제 블록의 맨 글이다. 표식으로 못 찾으면 아래 ④로 내려가
+// 답 턴(부모·형제)에서 머리말·방 주인 글·단추·다른 답 턴을 빼고 남은 글을 본문으로 읽는다(표식이 있는 화면은 ①~③ 그대로).
 const READ = `(() => {
   const nodes = [...document.querySelectorAll(${JSON.stringify(ANSWER_NODES)})]
   const last = nodes[nodes.length - 1]
@@ -207,10 +210,41 @@ const READ = `(() => {
       }
     }
   }
+  // ④ 표식 없는 닷 화면: 머리말(h4 「ChatGPT said:」)·방 주인 글·단추·다른 답 턴·앞선 글을 빼고 답 본문 글만 모은다.
+  // 말풍선 한 겹(부모)만 쓰고, 그 안에서도 last 뒤에 오는 블록만 본다(앞선 답을 이번 답으로 읽지 않게).
+  const HEAD = /^(?:chatgpt\\s*(?:said|says)|chatgpt가 말했습니다|챗gpt가 말했습니다|chatgpt|챗gpt)\\s*[:：]?$/i   // 「ChatGPT said:」 같은 머리말 줄
+  const UI = /^(?:copy(?: code)?|good response|bad response|regenerate|share|read aloud|edit|복사(?:하기)?|좋은 응답|나쁜 응답|다시 생성|공유|소리 내어 읽기|수정)$/i   // 답에 딸린 단추 글
+  const SKIP_TAG = /^(?:BUTTON|SVG|SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|SELECT|OPTION|IMG|VIDEO|AUDIO)$/
+  const clean = (t) => String(t || '').replace(/\\u00a0/g, ' ').split('\\n').map((l) => l.trim()).filter((l) => l && !HEAD.test(l) && !UI.test(l)).join('\\n').trim()
+  const unwrap = (el) => { let e = el; for (let d = 0; d < 3 && e.children && e.children.length === 1; d++) e = e.children[0]; return e }   // 한 줄짜리 껍데기는 벗긴다
+  const blocksIn = (scope) => {
+    if (scope === last && !(scope.children && scope.children.length)) return clean(scope.innerText)   // 답 칸 자체가 글이면 그 글
+    const out = []
+    for (const k of [...(scope.children || [])]) {
+      if (k === last) continue
+      if (scope !== last && !after(last, k)) continue   // 답 칸 뒤에 오는 블록만
+      if (inUser(k) || nodes.includes(k) || SKIP_TAG.test(String(k.tagName || ''))) continue
+      if (k.getAttribute('aria-hidden') === 'true') continue
+      const e = unwrap(k)
+      if (inUser(e) || nodes.includes(e) || SKIP_TAG.test(String(e.tagName || ''))) continue
+      const t = clean(e.innerText)
+      if (t) out.push(t)
+    }
+    return out.join('\\n\\n').trim()
+  }
+  let text = body ? (body.innerText || '').trim() : ''
+  if (last && !text) {
+    let scope = last
+    for (let d = 0; scope && d < 5; d++, scope = scope.parentElement) {
+      if (scope !== last && nodes.some((n) => n !== last && scope.contains && scope.contains(n))) break   // 앞선 답이 든 넓은 조상은 쓰지 않는다
+      const t = blocksIn(scope)
+      if (t) { text = t; break }
+    }
+  }
   const stop = !!document.querySelector(${JSON.stringify(ANSWER_STOP)})
   const errEl = document.querySelector('[data-testid="error-message"], .text-token-text-error')
   const login = !!document.querySelector('button[data-testid="login-button"], a[data-testid="login-button"]')
-  return { count: nodes.length, text: body ? (body.innerText || '').trim() : last ? (last.innerText || '').trim() : '', stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
+  return { count: nodes.length, text: text || (last ? clean(last.innerText) : ''), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
 })()`
 const FOCUS = `(() => {
   const el = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea[data-testid="prompt-textarea"], textarea')
@@ -268,6 +302,13 @@ async function submit(page) {
 const needLogin = (m = '닷 로그인이 풀렸습니다') => Object.assign(new Error(m), { needLogin: true })
 const isCf = (m = 'Cloudflare 확인에 막혔습니다') => Object.assign(new Error(m), { cloudflare: true })
 
+// 새 답이 시작됐는지: 본문 표식([data-response-body]) 개수만 보지 않고 답 턴 수(count)·
+// 답 글(text, 표식 없이 온 닷 화면 포함)·스트리밍(중지 단추) 중 하나라도 달라지면 변화로 본다.
+function answerChanged(before, now) {
+  if (!before || !now) return false
+  return (now.count | 0) !== (before.count | 0) || String(now.text || '') !== String(before.text || '') || !!now.stop
+}
+
 async function read(page) { return page.probe ? page.probe() : page.evaluate(PROBE) }
 async function check(page) {
   const p = await read(page)
@@ -295,7 +336,7 @@ async function ask(page, text) {
     await sleep(POLL_MS)
     const r = await page.evaluate(READ)
     if (r.login) throw needLogin()
-    if (r.count > before.count || (r.text && r.text !== before.text)) started = true
+    if (answerChanged(before, r)) started = true
     if (started && r.text) {
       if (r.text !== best) { best = r.text; bestAt = Date.now() }
       if (!r.stop && Date.now() - bestAt > QUIET_MS) return { text: best, done: true }
@@ -479,7 +520,7 @@ async function login(argv = []) {
   } finally { await b.close() }
 }
 
-export { READ, SEND_TARGET, DRAFT, submit }   // 시험이 가짜 DOM·가짜 화면 위에서 그대로 돌려 새 화면 구조를 읽고 보내는지 본다
+export { READ, SEND_TARGET, DRAFT, submit, answerChanged }   // 시험이 가짜 DOM·가짜 화면 위에서 그대로 돌려 새 화면 구조를 읽고 보내는지 본다
 
 export function parseCookies(raw) {   // 쿠키 값은 프로필에 넣을 때만 쓰고, 기록·상태 파일에는 남기지 않는다(시험이 확인)
   let j; try { j = JSON.parse(raw) } catch { throw new Error('JSON을 읽지 못했습니다. 다른 브라우저에서 내보낸 쿠키 파일(JSON)이 필요합니다.') }
