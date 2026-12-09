@@ -441,6 +441,13 @@ http.createServer(async (q, s) => {
           if (q.method === 'POST' && seg[3] === 'add') { const m = await T.addPeer(String(body.dns || ''), String(body.label || '')); if (m && !machines.some((x) => x.id === m.id)) { machines.push(m); peerCache.at = 0 } return send({ ok: true, machine: m }) }
         }
         if (q.method === 'POST' && seg[2] === 'autostart') return send({ ok: true, msg: await S.setup({ inServer: true }) })
+        if (q.method === 'POST' && seg[2] === 'dotb' && seg[3] === 'name') { // 닷 브라우저 이름(12-09): 「닷」 대신 방에서 부를 이름을 바꾼다. 다리는 파일을 다시 읽어 바로 반영하고, 방에 이미 들어와 있는 자리 이름도 바꾼다(피클 이름 바꾸기와 같은 방식)
+          const r = S.setDotBrowserName(body.name)
+          const full = `${r.name} - Dot 브라우저`
+          for (const rm of rooms.values()) { let ch = false; for (const p of rm.people) if (p.machine === DOTB && p.state !== 'left' && p.name !== full) { p.name = full; ch = true } if (ch) { save(rm); bump(rm) } }
+          peerCache.at = 0
+          return send({ ok: true, name: r.name, max: r.max })
+        }
         if (q.method === 'POST' && seg[2] === 'connect') return send({ ok: true, msg: await S.connect(name, { inServer: true }) })
         if (q.method === 'POST' && seg[2] === 'disconnect') return send({ ok: true, msg: S.disconnect(name) })
         if (q.method === 'GET' && seg[2] === 'gemini' && !seg[3]) { // 제미나이 API 상태: 키는 있는지·끝 4자만(원문은 응답에 넣지 않는다). models는 마지막으로 키로 확인한 목록

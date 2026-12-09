@@ -19,9 +19,20 @@ const PROFILE = process.env.DOT_BROWSER_PROFILE || path.join(HOME, 'dot-browser'
 const STATE = path.join(PROFILE, 'state.json')   // 로그인 상태만(쿠키 값은 절대 쓰지 않는다). 서버 설정 화면이 읽는다
 const LOCK = path.join(HOME, 'dotbrowser-bridge.pid')   // setup.mjs가 다리 프로세스를 찾는 이름과 같게
 const LOG = path.join(HOME, 'dotbrowser-bridge.log')
-const CFG = (() => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'dot-browser.json'), 'utf8')) } catch { return {} } })()   // 설정 파일(선택): {url, name} — 자동 실행에도 그대로 적용된다
-const URL = process.env.DOT_BROWSER_URL || CFG.url || 'https://chatgpt.com/'
-const NAME = String(process.env.DOT_BROWSER_NAME || CFG.name || '').trim() || '닷'   // 소개 이름(방에서는 「닷 - Dot 브라우저」로 뜬다)
+const CFG_FILE = path.join(HOME, 'dot-browser.json')   // 설정 파일(선택): {url, name} — 자동 실행에도 그대로 적용된다
+// 설정 파일은 다시 읽는다(12-09): 설정 화면에서 「닷」 대신 부를 이름을 바꾸면 다리를 다시 띄우지 않고 바로 반영한다.
+// mtime·크기가 그대로면 읽지 않고, 지워졌으면 기본값으로 돌아간다.
+let cfgAt = -1, cfgSize = -1, cfgCache = {}
+function cfg(force = false) {
+  try {
+    const s = fs.statSync(CFG_FILE)
+    if (!force && s.mtimeMs === cfgAt && s.size === cfgSize) return cfgCache
+    cfgCache = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) || {}; cfgAt = s.mtimeMs; cfgSize = s.size
+  } catch { cfgCache = {}; cfgAt = -1; cfgSize = -1 }
+  return cfgCache
+}
+const URL = process.env.DOT_BROWSER_URL || cfg(true).url || 'https://chatgpt.com/'
+const NAME = () => String(process.env.DOT_BROWSER_NAME || cfg().name || '').trim() || '닷'   // 소개 이름(방에서는 「닷 - Dot 브라우저」로 뜨고, 설정 화면에서 바꿀 수 있다)
 const REPLY_MS = Number(process.env.DOT_BROWSER_REPLY_MS || 240000)   // 답을 기다리는 최대 시간(방 차례 5분보다 짧게)
 const SEND_MS = Number(process.env.DOT_BROWSER_SEND_MS || 120000)     // 이만큼 지나도 안 끝나면 「일하는 중」을 먼저 올린다
 const QUIET_MS = Number(process.env.DOT_BROWSER_QUIET_MS || 2000)     // 이만큼 조용하면 스트리밍이 끝난 것으로 본다
@@ -39,8 +50,11 @@ const clip = (t) => { t = String(t || ''); return t.length > MAX_OUT ? t.slice(0
 
 // ---- 상태 파일: 로그인 여부만 남긴다(서버 설정 화면·status가 읽는다) ----
 function readState() { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } catch { return null } }
+let nameWritten = ''   // 상태 파일에 마지막으로 적은 이름(설정에서 바뀌면 상태 파일을 다시 쓴다)
 function setState(status, extra = {}) {
-  const j = { status, name: NAME, url: URL, at: Date.now(), ...(readState()?.account ? { account: readState().account } : {}), ...extra }
+  const name = NAME()
+  const j = { status, name, url: URL, at: Date.now(), ...(readState()?.account ? { account: readState().account } : {}), ...extra }
+  nameWritten = name
   try { fs.mkdirSync(PROFILE, { recursive: true, mode: 0o700 }); fs.writeFileSync(STATE + '.tmp', JSON.stringify(j), { mode: 0o600 }); fs.renameSync(STATE + '.tmp', STATE) } catch {}
   return j
 }
@@ -410,7 +424,7 @@ function fakePage() {
       sent.push(text); n++
       if (process.env.DOT_BROWSER_FAKE_SENT) { try { fs.appendFileSync(process.env.DOT_BROWSER_FAKE_SENT, JSON.stringify({ text }) + '\n') } catch {} }   // 시험에서 화면에 들어간 글을 확인하려고
       await sleep(150)
-      return { text: `닷(시험) 답: ${String(text).replace(/\s+/g, ' ').slice(-160)}`, done: true }
+      return { text: `${NAME()}(시험) 답: ${String(text).replace(/\s+/g, ' ').slice(-160)}`, done: true }   // 이름을 바꿔도 시험이 그것을 보여 준다
     },
     close() {},
   }
@@ -530,6 +544,7 @@ async function run() {
     pageOrReopen().then((p) => pageRef = p).then(() => sessionState()).catch((e) => log('세션 확인 실패', e.message))
   }, 120000)
   for (;;) {
+    if (NAME() !== nameWritten) { log('이름 바뀜', NAME()); if (lastState) setState(lastState) }   // 설정 화면에서 이름을 바꾸면 상태 파일·초대 목록 이름을 다시 쓴다
     try { const { seats: got } = await api('GET', '/api/dot-browser'); for (const s of got) if (!seats.has(s.pid)) { seats.set(s.pid, true); seat(s) } }
     catch (e) { log('대화방 서버 연결 실패', e.message) }
     await sleep(3000)
@@ -610,7 +625,7 @@ async function status() {
   console.log('닷 브라우저:', label + (st?.at ? ` (${new Date(st.at).toISOString()})` : ''))
   console.log('프로필:', PROFILE, fs.existsSync(PROFILE) ? '(있음, 0700)' : '(없음)')
   console.log('크로미움:', chromePath() || '찾지 못함(DOT_BROWSER_CHROME 또는 sudo apt install chromium)')
-  console.log('주소:', URL, '· 이름:', NAME)
+  console.log('주소:', URL, '· 이름:', NAME())
   try { await api('GET', '/api/hello', {}); console.log('대화방 서버: 연결됨') } catch (e) { console.log('대화방 서버:', e.message) }
   try { const pid = Number(fs.readFileSync(LOCK, 'utf8')); process.kill(pid, 0); console.log('다리:', `돌고 있음(pid ${pid})`) } catch { console.log('다리: 멈춤') }
 }
