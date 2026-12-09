@@ -225,18 +225,34 @@ const READ = `(() => {
   const unwrap = (el) => { let e = el; for (let d = 0; d < 3 && e.children && e.children.length === 1; d++) e = e.children[0]; return e }   // 한 줄짜리 껍데기는 벗긴다
   // 답 글에서 타임스탬프·단추·숨김 요소의 글을 뺀다. 문서 안 요소는 복사본에서 그 부분을 지우고 읽고(레이아웃 그대로),
   // 복사본을 못 만드는 시험용 DOM에서는 그 부분의 글을 빼는 방식으로 같은 결과를 낸다.
+  // 주의: 떼어낸 복사본은 레이아웃이 없어 innerText가 textContent로 떨어져 문단·목록 줄바꿈이 사라진다(문단끼리 붙음).
+  // 그래서 복사본을 화면 밖에 잠깐 붙여 실제 레이아웃대로 읽고 곧바로 뗀다.
   const SKIP_IN = ${JSON.stringify(SKIP_IN)}
   const pureText = (el) => {
     if (!el) return ''
-    let t
+    const doc = el.ownerDocument
+    let c = el
     if (typeof el.cloneNode === 'function') {
-      let c = el
       try {
         c = el.cloneNode(true)
         for (const x of c.querySelectorAll(SKIP_IN)) { try { x.remove() } catch {} }
+        for (const x of [c, ...(c.querySelectorAll ? c.querySelectorAll('[id]') : [])]) { try { x.removeAttribute('id') } catch {} }   // 붙이는 동안 id가 겹치지 않게
       } catch { c = el }
-      t = c.innerText ?? c.textContent ?? ''
-    } else {
+    }
+    let t = '', host = null
+    if (c !== el && doc && doc.body && doc.createElement) {
+      try {
+        host = doc.createElement('div')
+        host.setAttribute('aria-hidden', 'true')
+        host.style.cssText = 'position:fixed;left:-100000px;top:0;width:720px;opacity:0;pointer-events:none;'
+        host.appendChild(c)
+        doc.body.appendChild(host)
+        t = c.innerText ?? c.textContent ?? ''
+      } catch { t = '' }
+      try { host && host.remove() } catch {}
+    }
+    if (!t && c !== el) t = c.innerText ?? c.textContent ?? ''   // 붙이지 못한 환경(시험용 DOM 등): 줄바꿈은 포기하고 글만
+    if (!t && c === el) {
       t = el.innerText || ''
       for (const x of el.querySelectorAll(SKIP_IN)) { const s = String(x.innerText || '').trim(); if (s) t = t.split(s).join('') }
     }
