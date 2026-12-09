@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, spawnSync } from 'node:child_process'; import vm from 'node:vm'
-import { parseCookies, READ, SEND_TARGET, DRAFT, submit } from '../dot-browser-bridge.mjs'
+import { parseCookies, READ, SEND_TARGET, DRAFT, submit, answerChanged } from '../dot-browser-bridge.mjs'
 
 const D = path.resolve(import.meta.dirname, '..'), nap = (ms) => new Promise((k) => setTimeout(k, ms))
 
@@ -224,6 +224,80 @@ test('새 화면: 같은 그릇에 방 주인 글 본문이 있어도 답으로 
 
   const r = runRead(root)
   assert.doesNotMatch(r.text, /방 주인 질문/, 'role=user 안의 본문은 답 본문이 아니다')
+})
+
+// ---- 닷 직통 화면(chatgpt.com/dots, 12-09): 답 칸에는 「ChatGPT said:」 머리말만 있고 본문에는 표식이 없다.
+// 본문은 같은 말풍선(부모) 안 형제 블록의 맨 글로 오고, 그 옆에 단추(「Copy」)와 방 주인 글이 같이 있다.
+test('닷 화면: 표식 없는 본문을 머리말·단추·앞선 답·방 주인 글을 빼고 읽는다', () => {
+  const root = new El('main')
+  const convo = new El('div', { class: 'conversation' })
+  const q1 = new El('div', { 'data-conversation-role': 'user' }, '닷아 첫 질문이야')
+  const a1 = new El('div', { class: 'assistant-turn' })
+  a1.add(new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'), new El('div', { class: 'bubble' }, '첫 번째 답'))
+  const q2 = new El('div', { 'data-conversation-role': 'user' }, '오늘 대구 날씨 알려 줘')
+  const a2 = new El('div', { class: 'assistant-turn' })   // 최신 답: 머리말만 있고 본문 표식이 없다
+  a2.add(
+    new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'),
+    new El('div', { class: 'bubble' }, '오늘 대구는 흐리고 낮 최고 7도입니다.'),
+    new El('button', { 'aria-label': 'Copy' }, 'Copy'),
+  )
+  convo.add(q1, a1, q2, a2)
+  root.add(convo)
+
+  const r = runRead(root)
+  assert.equal(r.count, 2, '답 턴은 두 개(방 주인 글은 세지 않는다)')
+  assert.equal(r.text, '오늘 대구는 흐리고 낮 최고 7도입니다.', '표식이 없어도 최신 답 본문을 읽는다')
+  assert.doesNotMatch(r.text, /ChatGPT said:|Copy|첫 번째 답|날씨 알려 줘/, '머리말·단추·앞선 답·방 주인 글은 답 본문이 아니다')
+})
+
+test('닷 화면: 머리말과 본문이 같은 답 칸 안에 있으면 머리말만 빼고 읽는다', () => {
+  const root = new El('main')
+  const a = new El('div', { 'data-conversation-role': 'assistant' })
+  a.add(new El('h6', {}, 'ChatGPT said:'), new El('div', { class: 'body' }, '본문이 답 칸 안에 옵니다'))
+  root.add(a)
+
+  const r = runRead(root)
+  assert.equal(r.text, '본문이 답 칸 안에 옵니다')
+  assert.doesNotMatch(r.text, /ChatGPT said:/)
+})
+
+test('닷 화면: 표식 있는 본문([data-response-body])이 있으면 그쪽을 먼저 읽는다(기존 화면 그대로)', () => {
+  const root = new El('main')
+  const turn = new El('div', { class: 'assistant-turn' })
+  turn.add(
+    new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'),
+    new El('div', { 'data-response-body': '' }, '표식 있는 본문'),
+    new El('div', { class: 'bubble' }, '표식 없는 다른 글'),
+  )
+  root.add(turn)
+  assert.equal(runRead(root).text, '표식 있는 본문')
+})
+
+// 완료 판정: 본문 표식 개수가 그대로여도(닷 화면) 최신 답 턴 수·글 변화로 시작을 잡는다.
+test('완료·변화 판정: 본문 표식 개수만이 아니라 답 턴 수·답 글·스트리밍 변화를 함께 본다', () => {
+  const base = { count: 1, text: '첫 번째 답', stop: false }
+  assert.equal(answerChanged(base, { ...base }), false, '아무 변화가 없으면 거짓')
+  assert.equal(answerChanged(base, { ...base, text: '첫 번째 답입' }), true, '표식 개수가 같아도 답 글이 자라면 변화')
+  assert.equal(answerChanged(base, { ...base, count: 2 }), true, '답 턴 수가 늘면 변화(글이 아직 비어도)')
+  assert.equal(answerChanged(base, { ...base, count: 1, text: '', stop: true }), true, '스트리밍(중지 단추)만 있어도 시작으로 본다')
+  assert.equal(answerChanged({ count: 0, text: '' }, { count: 1, text: '' }), true, '빈 답에서 머리말 턴이 생겨도 변화')
+  assert.equal(answerChanged(null, base), false)
+})
+
+test('닷 화면: 머리말만 읽히던 상태에서 본문이 붙으면 변화로 잡는다', () => {
+  const root = new El('main')
+  const turn = new El('div', { class: 'assistant-turn' })
+  turn.add(new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'))
+  root.add(turn)
+  const before = runRead(root)
+  assert.equal(before.count, 1)
+  assert.doesNotMatch(before.text, /본문/, '본문이 아직 없다')
+
+  turn.add(new El('div', { class: 'bubble' }, '이제 본문이 왔습니다'))
+  const now = runRead(root)
+  assert.equal(now.text, '이제 본문이 왔습니다')
+  assert.equal(answerChanged(before, now), true, '답 턴 수가 같아도 글 변화로 새 답을 잡는다')
+  assert.equal(answerChanged(now, { ...now }), false, '같은 화면을 두 번 읽으면 변화 없음(조용해지면 완료)')
 })
 
 // ---- 보내기: 새 화면의 보내기 단추는 b.click()만으로는 안 눌리고 초안만 남는다(12-09).
