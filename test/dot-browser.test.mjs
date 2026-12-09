@@ -110,6 +110,7 @@ class El {
   all() { return [...this.walk()] }
   querySelectorAll(sel) { const parts = selParts(sel); return this.all().filter((el) => parts.some((p) => matches(el, p))) }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+  matches(sel) { return selParts(sel).some((p) => matches(this, p)) }   // 브라우저처럼 요소 하나가 선택자에 걸리는지
   getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null }
   contains(el) { for (let p = el; p; p = p.parentElement) if (p === this) return true; return false }
   path() { const p = []; for (let n = this; n; n = n.parentElement) p.unshift(n); return p }
@@ -322,6 +323,77 @@ test('닷 직통 화면: 본문 칸(.message-bubble-content)이 없으면 행 �
   const r = runRead(root)
   assert.equal(r.text, '본문이 행 안에 바로 옵니다')
   assert.doesNotMatch(r.text, /오후 2:31|Copy/)
+})
+
+// ---- 시각(타임스탬프) 제거(12-09 오라클 실측): 답 맨 앞줄에 「3:06 AM」·「3:07 AM」이 붙어 올라왔다.
+// ① 본문 칸 안 시각 요소(<time>·[class*="timestamp"]·[data-message-timestamp])는 글에서 빼고
+// ② 표식을 못 가려낸 단독 시각 줄은 안전망으로 지운다(본문이 시작된 뒤의 시간 표현은 건드리지 않는다).
+// 12-09 오라클 실화면: 본문 칸(.message-bubble-content) 안에
+// <div class="message-meta" data-markdown-copy="exclude"><time data-markdown-copy="exclude" datetime="...">3:07 AM</time></div>가
+// 직접 들어 있어서 예전 [data-message-timestamp]로는 안 걸러졌다. .message-meta·time·[data-markdown-copy="exclude"]로 건다.
+test('답 앞줄의 시각: 본문 칸 안 .message-meta 그릇에 든 <time>3:07 AM</time>은 답으로 읽지 않는다', () => {
+  const root = new El('main')
+  const row = new El('article', { class: 'message-row', 'data-dot-message': 'true' })
+  const body = new El('div', { class: 'message-bubble-content' })
+  const meta = new El('div', { class: 'message-meta', 'data-markdown-copy': 'exclude' })   // 오라클 실화면 구조 그대로
+  meta.add(new El('time', { 'data-markdown-copy': 'exclude', datetime: '2026-12-08T18:07:00.000Z' }, '3:07 AM'))
+  body.add(meta, new El('p', {}, '오라클 방에 올릴 순수 답변입니다.'))
+  row.add(body)
+  root.add(row)
+
+  const r = runRead(root)
+  assert.equal(r.text, '오라클 방에 올릴 순수 답변입니다.')
+  assert.doesNotMatch(r.text, /3:07 AM/)
+})
+
+test('답 앞줄의 시각: 본문 칸 안 <time>·[class*="timestamp"]·[data-message-timestamp] 요소는 답으로 읽지 않는다', () => {
+  const root = new El('main')
+  const row = new El('article', { class: 'message-row', 'data-dot-message': 'true' })
+  const body = new El('div', { class: 'message-bubble-content' })
+  body.add(
+    new El('time', { class: 'bubble-clock' }, '3:06 AM'),
+    new El('div', { class: 'message-timestamp' }, '3:07 AM'),
+    new El('span', { 'data-message-timestamp': '2026-12-09T05:31:00.000Z' }, '오후 2:31'),
+    new El('p', {}, '오늘 대구는 흐리고 낮 최고 7도입니다.'),
+  )
+  row.add(body)
+  root.add(row)
+
+  const r = runRead(root)
+  assert.equal(r.text, '오늘 대구는 흐리고 낮 최고 7도입니다.')
+  assert.doesNotMatch(r.text, /3:06 AM|3:07 AM|오후 2:31/)
+})
+
+test('답 앞줄의 시각: 본문 글에 남은 단독 시각 줄("3:06 AM"·"오후 3:07")과 앞쪽 빈 줄을 지우고 본문 속 시간은 그대로 둔다', () => {
+  const read = (text) => {
+    const root = new El('main')
+    const row = new El('article', { class: 'message-row', 'data-dot-message': 'true' })
+    row.add(new El('div', { class: 'message-bubble-content' }, text))
+    root.add(row)
+    return runRead(root)
+  }
+  assert.equal(read('\n\n3:06 AM\n오늘 대구는 흐립니다.\n15:00\n회의가 있습니다.').text,
+    '오늘 대구는 흐립니다.\n15:00\n회의가 있습니다.', '앞줄 시각만 지우고 본문 가운데 단독 시각(15:00)은 남긴다')
+  assert.equal(read('오후 3:07\n내일은 맑겠습니다.').text, '내일은 맑겠습니다.', '한국어 오전·오후 표기')
+  assert.equal(read('3:06:15 pm\n소문자·초 단위 표기도 지운다.').text, '소문자·초 단위 표기도 지운다.')
+  assert.equal(read('3:06 AM\n3:07 AM\n두 줄 다 시각이면 둘 다 지운다.').text, '두 줄 다 시각이면 둘 다 지운다.')
+  assert.equal(read('보통 답변입니다.\n3:06 AM').text, '보통 답변입니다.\n3:06 AM', '본문이 시작된 뒤의 시각 줄은 건드리지 않는다')
+  assert.equal(read('3시 6분에 시작합니다.').text, '3시 6분에 시작합니다.', '본문 속 시간 표현은 그대로')
+})
+
+test('답 앞줄의 시각: 표식 없는 닷 화면에서도 본문 옆 타임스탬프 블록([class*="timestamp"])을 답으로 읽지 않는다', () => {
+  const root = new El('main')
+  const turn = new El('div', { class: 'assistant-turn' })
+  turn.add(
+    new El('h4', { 'data-conversation-role': 'assistant' }, 'ChatGPT said:'),
+    new El('div', { class: 'message-timestamp' }, '3:06 AM'),
+    new El('div', { class: 'bubble' }, '본문만 남습니다.'),
+  )
+  root.add(turn)
+
+  const r = runRead(root)
+  assert.equal(r.text, '본문만 남습니다.')
+  assert.doesNotMatch(r.text, /3:06 AM|ChatGPT said:/)
 })
 
 test('닷 직통 화면: 새 답 행이 생기면 답 턴 수 변화로, 같은 행이 자라면 글 변화로 시작을 잡는다', () => {

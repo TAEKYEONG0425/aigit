@@ -176,7 +176,11 @@ const PROBE = `(() => {
 // 행 전체 글을 읽으면 시각·단추 글이 답에 섞인다. 그래서 본문 칸을 먼저 찾고, 없을 때만 행 글에서 UI를 빼고 읽는다.
 const ANSWER_NODES = '[data-message-author-role="assistant"], [data-conversation-role="assistant"], article.message-row[data-dot-message="true"]'   // 답 메시지(답 목록 추출·마지막 답)
 const ANSWER_BODY = ['.message-bubble-content', '.markdown', '[data-response-body]']   // 그 안의 답 본문(닷 직통 본문 → 예전 .markdown → 새 본문)
-const SKIP_IN = 'button, svg, script, style, noscript, textarea, input, select, option, img, video, audio, [aria-hidden="true"], [data-message-timestamp]'   // 답 글에서 빼는 UI(단추·타임스탬프 등)
+// 시각(「3:06 AM」)은 화면마다 다른 표식으로 온다. 12-09 오라클 실측: 본문 칸(.message-bubble-content) 안에
+// <div class="message-meta" data-markdown-copy="exclude"><time data-markdown-copy="exclude" datetime="...">3:07 AM</time></div>가
+// 직접 들어 있어 [data-message-timestamp]로는 걸러지지 않았다. 그래서 .message-meta·time·[data-markdown-copy="exclude"]를 함께 뺀다.
+// (h4.sr-only 같은 발신자 머리말도 시각과 같은 그릇에 깔려 함께 걷힌다. 화면마다 다른 표식을 위해 [class*="timestamp"]·[data-testid*="timestamp"]도 둔다.)
+const SKIP_IN = 'button, svg, script, style, noscript, textarea, input, select, option, img, video, audio, [aria-hidden="true"], [data-message-timestamp], [data-markdown-copy="exclude"], .message-meta, time, [class*="timestamp"], [data-testid*="timestamp"]'   // 답 글에서 빼는 UI(단추·타임스탬프 등)
 const ANSWER_STOP = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label*="중지"]'   // 아직 만드는 중(스트리밍) 표시
 // 새 화면(12-09)은 답 칸이 「ChatGPT said:」 제목(h4)만이고 본문 [data-response-body]는 그 부모(말풍선) 안 형제에 있다.
 // 답 칸 안만 조회하면 「ChatGPT said:」(13자)만 읽히므로, 같은 말풍선(부모) 안에서도 본문을 찾는다.
@@ -222,6 +226,16 @@ const READ = `(() => {
   const UI = /^(?:copy(?: code)?|good response|bad response|regenerate|share|read aloud|edit|복사(?:하기)?|좋은 응답|나쁜 응답|다시 생성|공유|소리 내어 읽기|수정)$/i   // 답에 딸린 단추 글
   const SKIP_TAG = /^(?:BUTTON|SVG|SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|SELECT|OPTION|IMG|VIDEO|AUDIO)$/
   const clean = (t) => String(t || '').replace(/\\u00a0/g, ' ').split('\\n').map((l) => l.trim()).filter((l) => l && !HEAD.test(l) && !UI.test(l)).join('\\n').trim()
+  // 안전망: 표식을 못 가려낸 시각이 답 맨 앞줄로 남는 경우가 있다(12-09 오라클 실측: 「3:06 AM」·「3:07 AM」).
+  // 앞쪽 빈 줄과 단독 시각 줄만 지운다. 본문이 시작된 뒤의 시간 표현(「15:00」 줄·「3시에 만나요」)은 건드리지 않는다.
+  const CLOCK = /^(?:\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*(?:am|pm))?|(?:오전|오후)\\s*\\d{1,2}:\\d{2}(?::\\d{2})?)$/i
+  const bare = (l) => String(l || '').trim().replace(/^[\\[(（]+/, '').replace(/[\\])）]+$/, '').trim()   // [3:06 AM]·(오후 3:07)처럼 감싼 표기도 같은 시각 줄로 본다
+  const stripClock = (t) => {
+    const lines = String(t || '').split('\\n')
+    let i = 0
+    while (i < lines.length && (!lines[i].trim() || CLOCK.test(bare(lines[i])))) i++
+    return (i ? lines.slice(i) : lines).join('\\n').trim()
+  }
   const unwrap = (el) => { let e = el; for (let d = 0; d < 3 && e.children && e.children.length === 1; d++) e = e.children[0]; return e }   // 한 줄짜리 껍데기는 벗긴다
   // 답 글에서 타임스탬프·단추·숨김 요소의 글을 뺀다. 문서 안 요소는 복사본에서 그 부분을 지우고 읽고(레이아웃 그대로),
   // 복사본을 못 만드는 시험용 DOM에서는 그 부분의 글을 빼는 방식으로 같은 결과를 낸다.
@@ -287,7 +301,7 @@ const READ = `(() => {
   const stop = !!document.querySelector(${JSON.stringify(ANSWER_STOP)})
   const errEl = document.querySelector('[data-testid="error-message"], .text-token-text-error')
   const login = !!document.querySelector('button[data-testid="login-button"], a[data-testid="login-button"]')
-  return { count: nodes.length, text: text || (last ? pureText(last) : ''), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
+  return { count: nodes.length, text: stripClock(text || (last ? pureText(last) : '')), stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
 })()`
 const FOCUS = `(() => {
   const el = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea[data-testid="prompt-textarea"], textarea')
