@@ -173,16 +173,44 @@ const PROBE = `(() => {
 // 한 번의 querySelectorAll에 두 선택자를 쉼표로 넘기면 브라우저가 문서 순서로 중복 없이 돌려주므로 두 구조가 섞여 있어도 메시지를 두 번 세지 않는다.
 const ANSWER_NODES = '[data-message-author-role="assistant"], [data-conversation-role="assistant"]'   // 답 메시지(답 목록 추출·마지막 답)
 const ANSWER_BODY = ['.markdown', '[data-response-body]']   // 그 안의 답 본문(예전 .markdown이 있으면 그것, 없으면 새 본문)
-const bodyQuery = (v) => ANSWER_BODY.map((s) => `${v}.querySelector(${JSON.stringify(s)})`).join(' || ')
 const ANSWER_STOP = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label*="중지"]'   // 아직 만드는 중(스트리밍) 표시
+// 새 화면(12-09)은 답 칸이 「ChatGPT said:」 제목(h4)만이고 본문 [data-response-body]는 그 부모(말풍선) 안 형제에 있다.
+// 답 칸 안만 조회하면 「ChatGPT said:」(13자)만 읽히므로, 같은 말풍선(부모) 안에서도 본문을 찾는다.
+// 다만 부모가 여러 차례(앞선 답·방 주인 글)를 담은 넓은 그릇이면 앞선 글을 이번 답으로 잘못 읽을 수 있으므로
+// ① 앞선 답이 든 조상은 쓰지 않고 ② 방 주인 글(role=user) 안의 본문은 건너뛰고 ③ last 뒤에 오는 본문을 먼저 고른다.
 const READ = `(() => {
   const nodes = [...document.querySelectorAll(${JSON.stringify(ANSWER_NODES)})]
   const last = nodes[nodes.length - 1]
-  const body = last ? (${bodyQuery('last')} || last) : null
+  const inUser = (el) => {
+    for (let p = el; p; p = p.parentElement) {
+      if (!p.getAttribute) break
+      const role = p.getAttribute('data-conversation-role') || p.getAttribute('data-message-author-role')
+      if (role === 'user') return true
+    }
+    return false
+  }
+  const bodiesIn = (root) => {
+    const out = []
+    for (const sel of ${JSON.stringify(ANSWER_BODY)}) for (const el of root.querySelectorAll(sel)) if (!inUser(el) && !out.includes(el)) out.push(el)
+    return out
+  }
+  const after = (a, b) => !!(a.compareDocumentPosition && (a.compareDocumentPosition(b) & 4))   // b가 a 뒤에 온다
+  let body = null
+  if (last) {
+    body = bodiesIn(last)[0] || null   // ① 답 칸 안(예전 구조 .markdown)
+    if (!body) {
+      let scope = last.parentElement
+      for (let d = 0; scope && d < 4; d++, scope = scope.parentElement) {
+        if (nodes.some((n) => n !== last && scope.contains && scope.contains(n))) break   // 앞선 답까지 든 넓은 조상은 쓰지 않는다
+        const cands = bodiesIn(scope)
+        if (cands.length) { body = cands.find((el) => after(last, el)) || cands[cands.length - 1]; break }
+      }
+    }
+  }
   const stop = !!document.querySelector(${JSON.stringify(ANSWER_STOP)})
   const errEl = document.querySelector('[data-testid="error-message"], .text-token-text-error')
   const login = !!document.querySelector('button[data-testid="login-button"], a[data-testid="login-button"]')
-  return { count: nodes.length, text: body ? (body.innerText || '').trim() : '', stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
+  return { count: nodes.length, text: body ? (body.innerText || '').trim() : last ? (last.innerText || '').trim() : '', stop, login, err: errEl ? (errEl.innerText || '').trim().slice(0, 200) : '' }
 })()`
 const FOCUS = `(() => {
   const el = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea[data-testid="prompt-textarea"], textarea')
@@ -193,11 +221,49 @@ const FOCUS = `(() => {
   const s = window.getSelection(); s.removeAllRanges(); s.addRange(r)
   return { ok: true, kind: 'edit' }
 })()`
-const SEND = `(() => {
-  const b = document.querySelector('[data-testid="send-button"], button[aria-label="Send prompt"], button[aria-label="프롬프트 보내기"], button[aria-label="메시지 보내기"], button[aria-label="Send message"]')
-  if (b && !b.disabled) { b.click(); return { ok: true } }
-  return { ok: false }
+// 전송(12-09 오라클에서 확인): 새 화면의 보내기 단추(button[aria-label="Send"])는 b.click()만으로는 전송되지 않고 초안만 남았다.
+// 단추 좌표를 구해 CDP 실제 마우스 이벤트(mousePressed/mouseReleased)로 누르고, 입력란이 비었는지로 전송 성공을 확인한다.
+// 입력란이 안 비면 Enter로 대체한다(새 화면은 keyDown에 text:'\r'이 들어가야 전송된다).
+const SEND_TARGET = `(() => {
+  const b = document.querySelector('[data-testid="send-button"], button[aria-label="Send"], button[aria-label="Send prompt"], button[aria-label="프롬프트 보내기"], button[aria-label="메시지 보내기"], button[aria-label="Send message"]')
+  if (!b) return { ok: false, why: 'not_found' }
+  if (b.disabled) return { ok: false, why: 'disabled' }
+  try { b.scrollIntoView({ block: 'center', inline: 'center' }) } catch {}
+  const r = b.getBoundingClientRect ? b.getBoundingClientRect() : null
+  if (!r || !(r.width > 0) || !(r.height > 0)) return { ok: false, why: 'no_box' }
+  return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 }
 })()`
+const DRAFT = `(() => {
+  const el = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea[data-testid="prompt-textarea"], textarea')
+  if (!el) return { found: false, empty: false }
+  const t = (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') ? String(el.value || '') : String(el.innerText || el.textContent || '')
+  return { found: true, empty: t.trim() === '' }
+})()`
+
+async function clickSend(page) {
+  const t = await page.evaluate(SEND_TARGET).catch(() => null)
+  if (!t?.ok) return false
+  const { x, y } = t
+  await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 })
+  await page.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+  await page.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
+  return true
+}
+async function draftCleared(page, ms = 2500) {   // 초안이 비면 전송된 것으로 본다
+  for (let t = 0; t < ms; t += 100) {
+    const d = await page.evaluate(DRAFT).catch(() => null)
+    if (d?.found && d.empty) return true
+    await sleep(100)
+  }
+  return false
+}
+async function submit(page) {
+  const clicked = await clickSend(page)
+  if (clicked && await draftCleared(page)) return { sent: true, how: 'mouse' }
+  await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' })
+  await page.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+  return { sent: await draftCleared(page), how: 'enter' }
+}
 
 const needLogin = (m = '닷 로그인이 풀렸습니다') => Object.assign(new Error(m), { needLogin: true })
 const isCf = (m = 'Cloudflare 확인에 막혔습니다') => Object.assign(new Error(m), { cloudflare: true })
@@ -222,11 +288,8 @@ async function ask(page, text) {
   if (!focus?.ok) throw new Error('답 입력창을 찾지 못했습니다(chatgpt.com 화면이 바뀌었는지 확인해 주세요)')
   await page.call('Input.insertText', { text: text.length > MAX_IN ? text.slice(-MAX_IN) : text })
   await sleep(200)
-  const sent = await page.evaluate(SEND)
-  if (!sent?.ok) {   // 보내기 단추가 없으면 Enter
-    await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-    await page.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-  }
+  const sent = await submit(page)
+  if (!sent.sent) log('전송 확인 실패', sent.how, '(초안이 남았습니다)')
   const t0 = Date.now(); let best = '', bestAt = 0, started = false, errSeen = ''
   while (Date.now() - t0 < REPLY_MS) {
     await sleep(POLL_MS)
@@ -416,7 +479,7 @@ async function login(argv = []) {
   } finally { await b.close() }
 }
 
-export { READ }   // 시험이 가짜 DOM 위에서 그대로 돌려 새 화면 구조를 읽는지 본다
+export { READ, SEND_TARGET, DRAFT, submit }   // 시험이 가짜 DOM·가짜 화면 위에서 그대로 돌려 새 화면 구조를 읽고 보내는지 본다
 
 export function parseCookies(raw) {   // 쿠키 값은 프로필에 넣을 때만 쓰고, 기록·상태 파일에는 남기지 않는다(시험이 확인)
   let j; try { j = JSON.parse(raw) } catch { throw new Error('JSON을 읽지 못했습니다. 다른 브라우저에서 내보낸 쿠키 파일(JSON)이 필요합니다.') }
