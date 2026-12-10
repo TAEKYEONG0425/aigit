@@ -22,6 +22,8 @@ const MUSE_ROOM = 'abcd1234', MUSE_TOK = 'a'.repeat(32)   // 뮤즈 참가자(�
 // 공개 HTTPS 참가자 열쇠(12-10): 차례를 받는 참가자가 든 회의방 / 다른 방 / 내보낸 참가자가 든 자리
 const MEET_ROOM = 'beef1234', MEET_TOK = 'b'.repeat(32), GONE_TOK = 'd'.repeat(32), OTHER_ROOM = 'cafe5678', OTHER_TOK = 'c'.repeat(32)
 const person = (id, token, name, state = 'joined') => ({ id, token, name: name + ' - 뮤즈', machine: 'muse', state, seen: 0, given: 0, strikes: 0 })
+// 참가자 한도 보고(12-10): 살아 있는 뮤즈 참가자 둘(쿵·콩)과, 이미 내보낸(state left) 참가자 둘(CUNG·CONG)
+const QUOTA_ROOM = 'd00d1234', KUNG_TOK = 'e'.repeat(32), KONG_TOK = 'f'.repeat(32), CUNG_TOK = '1'.repeat(32), CONG_TOK = '2'.repeat(32)
 before(async () => {
   fs.writeFileSync(path.join(H, 'owner.token'), '')
   fs.mkdirSync(path.join(H, 'rooms'), { recursive: true })
@@ -29,6 +31,7 @@ before(async () => {
   // 회의방: 차례(turn)가 m01에게 있다. m02는 내보낸(state left) 참가자
   fs.writeFileSync(path.join(H, 'rooms', MEET_ROOM + '.json'), JSON.stringify({ id: MEET_ROOM, topic: '공개 참가자 방', goal: '', status: 'talking', createdAt: Date.now(), round: 1, turn: 'm01', turnAt: Date.now(), queue: [], had: [], spoke: 0, calls: [], tried: [], messages: [], people: [person('m01', MEET_TOK, '뮤즈2'), person('m02', GONE_TOK, '나간이', 'left')] }))
   fs.writeFileSync(path.join(H, 'rooms', OTHER_ROOM + '.json'), JSON.stringify({ id: OTHER_ROOM, topic: '다른 방', goal: '', status: 'talking', createdAt: Date.now(), round: 1, turn: 'o01', turnAt: Date.now(), queue: [], had: [], spoke: 0, calls: [], tried: [], messages: [], people: [person('o01', OTHER_TOK, '뮤즈3')] }))
+  fs.writeFileSync(path.join(H, 'rooms', QUOTA_ROOM + '.json'), JSON.stringify({ id: QUOTA_ROOM, kind: 'chat', topic: '한도 보고', goal: '', status: 'talking', createdAt: Date.now(), round: 0, turn: null, turnAt: 0, queue: [], had: [], tried: [], calls: [], messages: [], people: [person('q01', KUNG_TOK, '쿵'), person('q02', KONG_TOK, '콩'), person('q03', CUNG_TOK, 'CUNG', 'left'), person('q04', CONG_TOK, 'CONG', 'left')] }))
   await up()
 })
 
@@ -170,6 +173,96 @@ test('공개 HTTPS 참가자 열쇠: Bearer로 자기 방만 열리고 다른 �
   assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`, 'f'.repeat(32))).s, 401)
   // 7) 열쇠 없는 바깥 요청은 여전히 401
   assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`)).s, 401)
+})
+
+test('참가자 한도 보고: Bearer로 82% → peers?v=2에 쿵 82%, say·aside로도 갱신, 나간 참가자·잘못된 값은 제외', { timeout: 90000 }, async () => {
+  // 참가자 열쇠로 부른다(공개 HTTPS 참가자와 같은 Authorization: Bearer 경로)
+  const part = async (p, token, body) => { const r = await fetch(`${B}/api/${p}`, { method: body ? 'POST' : 'GET', headers: { authorization: token ? `Bearer ${token}` : '', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) } }
+  // 바깥 Host(공개 HTTPS)로 부른 것처럼: 참가자 열쇠가 있으면 자기 방 한도는 열리고, 없으면 401
+  const farPost = (p, token) => new Promise((ok, no) => {
+    const body = JSON.stringify({ remainingPct: 71 }), headers = { host: 'norr-tk.duckdns.org', 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }
+    if (token) headers.authorization = `Bearer ${token}`
+    const r = http.request({ port: PORT, host: '127.0.0.1', path: p, method: 'POST', headers }, (s) => { let b = ''; s.setEncoding('utf8'); s.on('data', (d) => (b += d)); s.on('end', () => { let j = null; try { j = JSON.parse(b) } catch {} ok({ s: s.statusCode, b, j }) }) })
+    r.on('error', no); r.write(body); r.end()
+  })
+  const peers = async () => (await api('peers?v=2', null)).j.machines.flatMap((m) => m.sessions)
+  const partSess = async (pid) => (await peers()).find((x) => x.key === `part:${QUOTA_ROOM}:${pid}`)
+  const pct = async (pid) => (await partSess(pid))?.quotaRemainingPct
+
+  // 0) 아직 아무도 보고하지 않았으면 초대 목록에 참가자 항목 자체가 없다
+  assert.ok(!(await peers()).some((x) => String(x.key || '').startsWith('part:')), '보고 전에는 참가자 항목이 없다')
+
+  // 1) 참가자 자신의 한도 보고 — Authorization: Bearer <그 참가자 토큰>
+  const one = await part(`rooms/${QUOTA_ROOM}/quota`, KUNG_TOK, { remainingPct: 82 })
+  assert.equal(one.s, 200)
+  assert.deepEqual([one.j.ok, one.j.room, one.j.pid, one.j.name, one.j.quotaRemainingPct], [true, QUOTA_ROOM, 'q01', '쿵', 82])
+
+  // 2) GET /api/peers?v=2 에 피클들과 나란히, 한도를 보고한 살아 있는 참가자가 선다
+  const kung = await partSess('q01')
+  assert.ok(kung, '초대 목록에 참가자 항목이 있다')
+  assert.deepEqual([kung.id, kung.name, kung.machine, kung.harness, kung.status], ['q01', '쿵', 'muse', 'muse', 'idle'])
+  assert.equal(kung.quotaRemainingPct, 82)
+  assert.deepEqual([kung.quota.remainingPct, kung.quota.usedPct, kung.quota.exhausted], [82, 18, false])
+  assert.ok(!Number.isNaN(Date.parse(kung.quota.updatedAt)), '받은 시각이 함께 온다')
+  assert.ok(!('token' in kung) && !JSON.stringify(kung).includes(KUNG_TOK), '초대 목록에 참가자 토큰은 없다')
+  // 아직 보고하지 않은 콩, 내보낸 CUNG·CONG 는 없다
+  assert.equal(await partSess('q02'), undefined, '보고하지 않은 참가자는 없다')
+  for (const [nm, key] of [['CUNG', 'q03'], ['CONG', 'q04']]) {
+    assert.equal(await partSess(key), undefined, `나간 참가자(${nm})는 초대 목록에 없다`)
+    assert.ok(!(await peers()).some((x) => x.name === nm), `나간 참가자(${nm})는 이름으로도 없다`)
+  }
+
+  // 3) say에 실어 보낸 remainingPct도 같은 참가자 한도로 남는다(방 주인이 @로 차례를 준 뒤)
+  assert.equal((await api(`rooms/${QUOTA_ROOM}/messages`, { text: '@쿵 지금 남은 한도 알려 주세요' })).j.ok, true)
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/say`, KUNG_TOK, { text: '한도 40% 남았습니다', remainingPct: 40 })).s, 200)
+  assert.equal(await pct('q01'), 40)
+
+  // 4) aside(차례 없이 말하기)에 실어 보낸 값도 갱신, 0~100 밖·문자열은 글로만 받고 한도는 그대로
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/aside`, KUNG_TOK, { text: '곁말', remainingPct: 55 })).s, 200)
+  assert.equal(await pct('q01'), 55)
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/aside`, KUNG_TOK, { text: '값이 이상한 곁말', remainingPct: 150 })).s, 200)
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/aside`, KUNG_TOK, { text: '글자 곁말', remainingPct: '많이' })).s, 200)
+  assert.equal(await pct('q01'), 55, '0~100 숫자가 아니면 한도를 바꾸지 않는다')
+
+  // 5) 잘못된 값은 400 — 값 없음·150·문자열, 그리고 남의 방·나간 참가자·열쇠 없음은 403/401
+  const bad = await part(`rooms/${QUOTA_ROOM}/quota`, KUNG_TOK, { remainingPct: 150 })
+  assert.equal(bad.s, 400); assert.equal(bad.j.error, 'remainingPct(0~100 숫자)가 필요합니다')
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/quota`, KUNG_TOK, { remainingPct: '많이' })).s, 400)
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/quota`, KUNG_TOK, {})).s, 400)
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/quota`, CUNG_TOK, { remainingPct: 82 })).s, 403, '내보낸 참가자 열쇠는 403')
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/quota`, OTHER_TOK, { remainingPct: 82 })).s, 403, '다른 방 참가자 열쇠는 403')
+  assert.equal((await part(`rooms/${QUOTA_ROOM}/quota`, '', { remainingPct: 82 })).s, 403, '열쇠 없이는 400/403')
+  assert.equal(await pct('q01'), 55, '잘못된 값은 저장하지 않는다')
+
+  // 6) 방 주인은 pid로 지정한다(살아 있는 참가자가 둘이면 생략은 400, 하나면 생략 가능)
+  assert.equal((await api(`rooms/${QUOTA_ROOM}/quota`, { remainingPct: 66 })).s, 400)
+  assert.equal((await api(`rooms/${QUOTA_ROOM}/quota`, { pid: 'q02', remainingPct: 66 })).j.quotaRemainingPct, 66)
+  assert.equal(await pct('q02'), 66)
+  assert.equal((await api(`rooms/${QUOTA_ROOM}/quota`, { pid: 'nope', remainingPct: 66 })).s, 404)
+
+  // 7) 공개 HTTPS(Host) + 참가자 Bearer: 자기 방 한도 보고는 열리고, 열쇠 없음·다른 방 참가자는 401
+  const far = await farPost(`/api/rooms/${QUOTA_ROOM}/quota`, KUNG_TOK)
+  assert.equal(far.s, 200); assert.equal(far.j.quotaRemainingPct, 71)
+  assert.equal((await farPost(`/api/rooms/${QUOTA_ROOM}/quota`, '')).s, 401)
+  assert.equal((await farPost(`/api/rooms/${QUOTA_ROOM}/quota`, OTHER_TOK)).s, 401)
+  assert.equal(await pct('q01'), 71)
+  // 공개 HTTPS에서도 /api/peers·방 목록은 그대로 잠겨 있다
+  const rawGet2 = (p) => new Promise((ok, no) => { const r = http.request({ port: PORT, host: '127.0.0.1', path: p, headers: { host: 'norr-tk.duckdns.org' } }, (s) => { let b = ''; s.setEncoding('utf8'); s.on('data', (d) => (b += d)); s.on('end', () => ok({ s: s.statusCode, b })) }); r.on('error', no); r.end() })
+  assert.equal((await rawGet2('/api/peers?v=2')).s, 401)
+
+  // 8) 내보내면 그 참가자의 한도는 초대 목록·파일에서 빠진다
+  assert.equal((await api(`rooms/${QUOTA_ROOM}/kick`, { pid: 'q02' })).j.ok, true)
+  assert.equal(await partSess('q02'), undefined, '내보낸 참가자는 초대 목록에서 빠진다')
+  assert.equal((await api(`rooms/${QUOTA_ROOM}/quota`, { remainingPct: 30 })).j.quotaRemainingPct, 30, '살아 있는 참가자가 하나면 pid 없이도 된다')
+
+  // 9) 저장 파일: 숫자만 있고 토큰·나간 참가자 이름은 없다(0600)
+  const file = path.join(H, 'participant-quota.json')
+  const raw = fs.readFileSync(file, 'utf8')
+  assert.match(raw, new RegExp(`"${QUOTA_ROOM}:q01"`))
+  assert.doesNotMatch(raw, /q02|q03|q04|CUNG|CONG/)
+  assert.ok(!raw.includes(KUNG_TOK) && !raw.includes(CONG_TOK), '참가자 토큰은 파일에 없다')
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  assert.equal(JSON.parse(raw)[`${QUOTA_ROOM}:q01`].remainingPct, 30)
 })
 
 test.after(async () => { c?.kill(); await nap(300); fs.rmSync(H, { recursive: true, force: true }) })

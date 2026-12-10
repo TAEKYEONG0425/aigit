@@ -431,7 +431,7 @@ const inRoom=s=>ADD&&R&&R.id===ADD&&R.people.some(p=>p.state!=='left'&&((s.pickl
 async function openNew(){pickMode(null);popClose();$('dlg').showModal();if(P)drawPick();else $('pick').replaceChildren(E('div','ph','…'));chk();loadPeers()}
 function drawPick(){const was=new Set([...$('pick').querySelectorAll('.cb:checked')].map(c=>c.dataset.m+'|'+c.dataset.k))
 const out=[];for(const m of P){const pc=E('div','pc'),h=E('h2');h.append(dot(m.error?'error':'idle'),m.label);pc.append(h);if(m.error){pc.append(E('div','ph',S.noconn));out.push(pc);continue}
-const g={};for(const s of m.sessions)(g[s.mux]=g[s.mux]||[]).push(s)
+const g={};for(const s of m.sessions)if(!String(s.key||'').startsWith('part:'))(g[s.mux]=g[s.mux]||[]).push(s)   // 참가자 한도 항목(part:<방>:<참가자>)은 초대 대상이 아니다
 for(const [mux,l] of Object.entries(g)){pc.append(E('div','mux',mux));for(const s of l){const r=E('label','row'),c=E('input','cb'),needDesk=s.machine==='local'&&s.mux!=='Orca'&&!D;c.type='checkbox';c.dataset.m=s.machine;c.dataset.k=s.key;c.onchange=chk;if(needDesk){c.disabled=true;r.classList.add('dis')}
 const here=inRoom(s);if(here){c.checked=true;c.disabled=true;r.classList.add('dis')}
 if(was.has(s.machine+'|'+s.key)&&!c.disabled)c.checked=true;r.append(c,dot(s.status),hicon(s.harness,s.name,s.avatar),E('span','n',s.machine==='muse'&&PROF.muse&&PROF.muse.name?`${PROF.muse.name} (${s.mux})`:s.name),E('small','',here?S.inRoom:needDesk?S.needDesk:STL(ST(s.status))));pc.append(r)}}
