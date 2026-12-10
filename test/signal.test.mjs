@@ -19,10 +19,16 @@ const api = async (p, body, t = tok()) => { const r = await fetch(`${B}/api/${p}
 const sig = async (id, q = '', init = {}) => { const r = await fetch(`${B}/api/rooms/${id}/signal?${q}`, init); const text = await r.text(); let j = null; try { j = JSON.parse(text) } catch {} return { s: r.status, j, text, headers: r.headers } }
 
 const MUSE_ROOM = 'abcd1234', MUSE_TOK = 'a'.repeat(32)   // 뮤즈 참가자(차례를 받는 참가자)가 든 방 — 미리 만들어 두고 서버를 띄운다
+// 공개 HTTPS 참가자 열쇠(12-10): 차례를 받는 참가자가 든 회의방 / 다른 방 / 내보낸 참가자가 든 자리
+const MEET_ROOM = 'beef1234', MEET_TOK = 'b'.repeat(32), GONE_TOK = 'd'.repeat(32), OTHER_ROOM = 'cafe5678', OTHER_TOK = 'c'.repeat(32)
+const person = (id, token, name, state = 'joined') => ({ id, token, name: name + ' - 뮤즈', machine: 'muse', state, seen: 0, given: 0, strikes: 0 })
 before(async () => {
   fs.writeFileSync(path.join(H, 'owner.token'), '')
   fs.mkdirSync(path.join(H, 'rooms'), { recursive: true })
   fs.writeFileSync(path.join(H, 'rooms', MUSE_ROOM + '.json'), JSON.stringify({ id: MUSE_ROOM, kind: 'chat', topic: '뮤즈1', goal: '', status: 'talking', createdAt: Date.now(), round: 0, turn: null, turnAt: 0, queue: [], hops: 0, had: [], tried: [], calls: [], messages: [], people: [{ id: 'm01', token: MUSE_TOK, name: '뮤즈1 - 뮤즈', machine: 'muse', state: 'joined', seen: 0, given: 0, strikes: 0 }] }))
+  // 회의방: 차례(turn)가 m01에게 있다. m02는 내보낸(state left) 참가자
+  fs.writeFileSync(path.join(H, 'rooms', MEET_ROOM + '.json'), JSON.stringify({ id: MEET_ROOM, topic: '공개 참가자 방', goal: '', status: 'talking', createdAt: Date.now(), round: 1, turn: 'm01', turnAt: Date.now(), queue: [], had: [], spoke: 0, calls: [], tried: [], messages: [], people: [person('m01', MEET_TOK, '뮤즈2'), person('m02', GONE_TOK, '나간이', 'left')] }))
+  fs.writeFileSync(path.join(H, 'rooms', OTHER_ROOM + '.json'), JSON.stringify({ id: OTHER_ROOM, topic: '다른 방', goal: '', status: 'talking', createdAt: Date.now(), round: 1, turn: 'o01', turnAt: Date.now(), queue: [], had: [], spoke: 0, calls: [], tried: [], messages: [], people: [person('o01', OTHER_TOK, '뮤즈3')] }))
   await up()
 })
 
@@ -124,6 +130,46 @@ test('참가자 열쇠: 웹 손님·플러그인은 /messages로 자기 이름�
   assert.equal((await api(`rooms/${MUSE_ROOM}/messages`, { text: '@뮤즈1 답해 주세요' })).s, 200)
   const v = (await api(`rooms/${MUSE_ROOM}`, null, tok())).j
   assert.deepEqual(v.messages.map((m) => [m.kind, m.from]), [['talk', '뮤즈1 - 뮤즈'], ['owner', '주최자']])
+})
+
+test('공개 HTTPS 참가자 열쇠: Bearer로 자기 방만 열리고 다른 방·방 목록·설정·내보낸 토큰은 401', { timeout: 60000 }, async () => {
+  // 바깥 Host로 보낸 것처럼(공개 HTTPS 도메인) 참가자 토큰만 붙여 부른다
+  const far = (p, token, init = {}) => new Promise((ok, no) => {
+    const body = init.body ? JSON.stringify(init.body) : null, headers = { host: 'norr-tk.duckdns.org' }
+    if (token) headers.authorization = `${init.scheme || 'Bearer'} ${token}`
+    if (body) headers['content-type'] = 'application/json'
+    const r = http.request({ port: PORT, host: '127.0.0.1', path: p, method: init.method || (body ? 'POST' : 'GET'), headers }, (s) => { let b = ''; s.setEncoding('utf8'); s.on('data', (d) => (b += d)); s.on('end', () => { let j = null; try { j = JSON.parse(b) } catch {} ok({ s: s.statusCode, b, j }) }) })
+    r.on('error', no); if (body) r.write(body); r.end()
+  })
+
+  // 1) Bearer 참가자 토큰: 바깥 주소에서도 자기 방 글을 읽는다(200)
+  const read = await far(`/api/rooms/${MEET_ROOM}/messages?after=0`, MEET_TOK)
+  assert.equal(read.s, 200); assert.equal(read.j.me.name, '뮤즈2'); assert.equal(read.j.room, MEET_ROOM)
+  // 대소문자가 달라도 같은 열쇠로 본다(bearer)
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`, MEET_TOK, { scheme: 'bearer' })).s, 200)
+  // 2) 차례 기다리기·어사이드·say도 그대로 동작한다(참가자 규칙은 그대로)
+  const waited = await far(`/api/rooms/${MEET_ROOM}/wait`, MEET_TOK)
+  assert.equal(waited.s, 200); assert.equal(waited.j.state, 'turn')
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/aside`, MEET_TOK, { body: { text: '곁말도 됩니다' } })).s, 200)
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/say`, MEET_TOK, { body: { text: '차례대로 말합니다' } })).s, 200)
+  // 3) 차례를 받는 참가자는 여전히 방 주인 글(/messages POST)을 쓰지 못한다
+  const asOwner = await far(`/api/rooms/${MEET_ROOM}/messages`, MEET_TOK, { body: { text: '방 주인인 척' } })
+  assert.equal(asOwner.s, 403); assert.match(asOwner.j.error, /aside/)
+  // 4) 다른 방은 열리지 않는다(401) — 토큰이 그 방 참가자가 아니다
+  assert.equal((await far(`/api/rooms/${OTHER_ROOM}/messages?after=0`, MEET_TOK)).s, 401)
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`, OTHER_TOK)).s, 401)
+  // 5) 방 목록·초대 목록·설정은 그대로 잠겨 있다(401)
+  assert.equal((await far('/api/rooms', MEET_TOK)).s, 401)
+  assert.equal((await far('/api/rooms/', MEET_TOK)).s, 401)
+  assert.equal((await far('/api/peers?v=2', MEET_TOK)).s, 401)
+  assert.equal((await far('/api/setup', MEET_TOK)).s, 401)
+  assert.equal((await far('/api/setup/web', MEET_TOK)).s, 401)
+  // 6) 내보낸(state left) 참가자 토큰과 엉뚱한 토큰은 거부(401)
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`, GONE_TOK)).s, 401)
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/aside`, GONE_TOK, { body: { text: '나간 사람' } })).s, 401)
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`, 'f'.repeat(32))).s, 401)
+  // 7) 열쇠 없는 바깥 요청은 여전히 401
+  assert.equal((await far(`/api/rooms/${MEET_ROOM}/messages?after=0`)).s, 401)
 })
 
 test.after(async () => { c?.kill(); await nap(300); fs.rmSync(H, { recursive: true, force: true }) })
