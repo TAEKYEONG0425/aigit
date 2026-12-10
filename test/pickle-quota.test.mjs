@@ -1,7 +1,7 @@
 // 피클 남은 한도(12-10): 피클 앱의 사용량(usage) 이벤트 → 남은 한도 % → 대화방 화면 배지.
 // 여기서 보는 것: ①퍼센트 계산의 경계(0·소진·allowance 없음/0·음수·100 넘김·문자 숫자)에 NaN이 없다
 // ②SSE usage 이벤트(credits·plan)가 실제로 파싱되는지 ③다리가 그 값을 /api/pickle/quota로 올려 서버가 저장하는지
-// ④GET /api/setup/pickle·GET /api/rooms/:id people[]가 quota / quotaRemainingPct를 내보내고, 모르면 null인지
+// ④GET /api/setup/pickle·GET /api/rooms/:id people[]·GET /api/peers?v=2가 quota / quotaRemainingPct(·usedPct)를 내보내고, 모르면 null인지
 // ⑤서버를 다시 띄워도 저장한 값이 남고, 저장 파일에 토큰·세션 값이 없는지 ⑥ui-chat.html이 배지를 그리고 값이 없으면 숨기는지
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -49,15 +49,30 @@ test('한도 계산: 144/200 → 72%, 값이 없거나 0이어도 NaN을 만들�
   // 숫자가 하나도 없거나 객체가 아니면 null(가짜 숫자를 만들지 않는다)
   for (const bad of [null, undefined, {}, 'x', 12, []]) assert.equal(quotaOf(bad), null)
   assert.equal(quotaOf({ allowance: NaN, used: Infinity, remaining: undefined }), null)   // 숫자가 없으면 퍼센트를 만들지 않는다(NaN 금지)
+  // usedPct = 100 - remainingPct. 퍼센트를 모르면 usedPct도 null(가짜 숫자 금지)
+  assert.equal(q.usedPct, 28)
+  assert.equal(quotaOf({ ...CREDIT, allowance: 0, used: 0, remaining: 0, exhausted: false }).usedPct, null)
+  assert.equal(quotaOf({ ...CREDIT, exhausted: true }).usedPct, 100)
+  // 티켓은 숫자일 때만 담는다(링콩 연동): 숫자·문자열 숫자는 그대로, 숫자가 아니면 null
+  const tk = quotaOf({ ...CREDIT, tickets: 3, ticket_credits: 60 })
+  assert.deepEqual([tk.tickets, tk.ticketCredits], [3, 60])
+  assert.deepEqual([quotaOf({ ...CREDIT, tickets: '2', ticket_credits: 'abc' }).tickets, quotaOf({ ...CREDIT, tickets: '2', ticket_credits: 'abc' }).ticketCredits], [2, null])
+  assert.deepEqual([quotaOf({ ...CREDIT, tickets: -1 }).tickets, quotaOf({ ...CREDIT }).ticketCredits], [0, 0], '음수 티켓은 0 쪽으로 자르고, 없으면 0으로 온 값 그대로')
 })
 
 test('저장 값 검사: 숫자·참거짓·짧은 때만 남기고, 알 수 없는 필드(토큰 등)는 버린다', () => {
   const q = cleanQuota({ remainingPct: 72.4, remaining: 144, allowance: 200, used: 56, exhausted: false, resetAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-10T00:00:00.000Z', token: 'tok_secret', login_session_token: 'tok_secret' })
   assert.equal(q.remainingPct, 72)   // 0~100 정수
+  assert.equal(q.usedPct, 28)   // usedPct는 받은 값을 믿지 않고 remainingPct에서 다시 센다
   assert.equal(q.updatedAt, '2026-12-10T00:00:00.000Z')
   assert.ok(!JSON.stringify(q).includes('tok_secret'), '토큰·세션 값은 남기지 않는다')
-  assert.deepEqual(Object.keys(q).sort(), ['allowance', 'exhausted', 'remaining', 'remainingPct', 'resetAt', 'updatedAt', 'used'])
+  assert.deepEqual(Object.keys(q).sort(), ['allowance', 'exhausted', 'remaining', 'remainingPct', 'resetAt', 'ticketCredits', 'tickets', 'updatedAt', 'used', 'usedPct'])
   assert.equal(cleanQuota({ remainingPct: 140 }).remainingPct, 100)   // 100을 넘는 값은 자른다
+  assert.equal(cleanQuota({ remainingPct: 140 }).usedPct, 0)
+  const t2 = cleanQuota({ remaining: 3, tickets: 2, ticket_credits: 40 })
+  assert.deepEqual([t2.tickets, t2.ticketCredits, t2.usedPct], [2, 40, null], '티켓은 숫자만, 퍼센트를 모르면 usedPct도 null')
+  assert.deepEqual([cleanQuota({ remainingPct: 72.4, usedPct: 5 }).usedPct, cleanQuota({ remainingPct: 72.4 }).usedPct], [28, 28], 'usedPct는 remainingPct에서 다시 센다')
+  assert.deepEqual([cleanQuota({ remaining: 3, tickets: 'x' }).tickets, cleanQuota({ remaining: 3, tickets: -2 }).tickets], [null, 0], '숫자가 아닌 티켓은 null, 음수는 0')
   for (const bad of [null, undefined, {}, { token: 'x' }, '7']) assert.equal(cleanQuota(bad), null)
   assert.ok(!Number.isNaN(Date.parse(cleanQuota({ remaining: 3, updatedAt: '언제' }).updatedAt)), '잘못된 시각은 지금으로')
 })
@@ -154,12 +169,51 @@ test('서버: /api/pickle/quota로 받은 한도를 설정 목록·방 people[]�
   } finally { await stop(sv); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
 })
 
+// ── ④-2 링콩 연동: 초대 목록 GET /api/peers?v=2 의 피클 항목에도 같은 한도가 붙는다 ──
+test('초대 목록: GET /api/peers?v=2 의 피클 항목에 quotaRemainingPct·quota·usedPct가 붙고, 모르면 null', { timeout: 120000 }, async () => {
+  const H = tmp(), PORT = 48968, bin = path.join(H, 'bin')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[{"sessionId":"crew1","name":"크루 - 집","status":"idle"}]'\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT) }
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  const up = async () => { for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); return true } catch { await nap(100) } } return false }
+  try {
+    assert.equal(await up(), true)
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const call = async (m, p, b) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': own }, body: b === undefined ? undefined : JSON.stringify(b) }); return { status: x.status, j: await x.json().catch(() => ({})) } }
+    const api = async (m, p, b) => (await call(m, p, b)).j
+    const A = await api('POST', 'setup/pickle/add', { name: '금콩' })
+    const B = await api('POST', 'setup/pickle/add', { name: '태콩' })
+    writeSession(H, A.id); writeSession(H, B.id)
+    const q = quotaOf({ ...CREDIT, tickets: 3, ticket_credits: 60 })
+    assert.equal((await call('POST', 'pickle/quota', { id: A.id, quota: q })).status, 200)
+
+    const peers = await api('GET', 'peers?v=2')
+    const sess = peers.machines.flatMap((m) => m.sessions)
+    const pkA = sess.find((s) => s.key === 'pickle:' + A.id), pkB = sess.find((s) => s.key === 'pickle:' + B.id)
+    assert.ok(pkA, '초대 목록에 피클 항목이 있다')
+    assert.equal(pkA.quotaRemainingPct, 72)
+    assert.deepEqual([pkA.quota.remainingPct, pkA.quota.usedPct, pkA.quota.exhausted], [72, 28, false])
+    assert.deepEqual([pkA.quota.remaining, pkA.quota.allowance, pkA.quota.used], [144, 200, 56])
+    assert.deepEqual([pkA.quota.tickets, pkA.quota.ticketCredits], [3, 60])
+    assert.ok('resetAt' in pkA.quota && 'updatedAt' in pkA.quota, '리셋 시각·받은 시각도 함께')
+    assert.ok(!('token' in pkA), '초대 목록은 그대로(비밀 값 없음)')
+    assert.deepEqual([pkB.quota, pkB.quotaRemainingPct], [null, null], '받은 적 없는 피클은 null(가짜 숫자 없음)')
+    const crewSess = sess.find((s) => s.sessionId === 'crew1' || s.key === 'crew1')
+    assert.ok(crewSess && crewSess.machine === 'local', '피클이 아닌 세션도 그대로 온다')
+    assert.ok(!('quotaRemainingPct' in crewSess), '피클이 아닌 세션에는 한도를 붙이지 않는다')
+    // 열쇠 없이는 초대 목록을 주지 않는다(기존 규칙 그대로)
+    const noKey = await fetch(`http://127.0.0.1:${PORT}/api/peers?v=2`)
+    assert.equal(noKey.status, 403)
+  } finally { await stop(sv); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
 // ── ③ 다리: 피클 이벤트 줄기의 usage를 받아 서버로 올린다(피클 서버는 가짜) ──
-test('다리: usage(credits) 이벤트를 받으면 남은 한도를 대화방 서버에 올린다', { timeout: 90000 }, async () => {
+test('다리: usage(credits) 이벤트를 받으면 남은 한도·티켓을 대화방 서버에 올린다', { timeout: 90000 }, async () => {
   const H = tmp(), PORT = 48969, bin = path.join(H, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[]'\n`, { mode: 0o755 })
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1', PICKLE_FAKE_USAGE: JSON.stringify(CREDIT) }
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1', PICKLE_FAKE_USAGE: JSON.stringify({ ...CREDIT, tickets: 2, ticket_credits: 40 }) }
   const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
   let br = null
   try {
@@ -173,6 +227,8 @@ test('다리: usage(credits) 이벤트를 받으면 남은 한도를 대화방 �
     for (let i = 0; i < 60; i++) { await nap(400); p = (await api('GET', 'setup/pickle')).pickles.find((x) => x.id === A.id); if (p && p.quotaRemainingPct != null) break }
     assert.equal(p?.quotaRemainingPct, 72, '다리가 올린 한도가 설정 목록에 뜬다')
     assert.deepEqual([p.quota.remaining, p.quota.allowance, p.quota.exhausted], [144, 200, false])
+    assert.deepEqual([p.quota.remainingPct, p.quota.usedPct], [72, 28], 'usedPct = 100 - remainingPct')
+    assert.deepEqual([p.quota.tickets, p.quota.ticketCredits], [2, 40], 'CreditUsage의 tickets / ticket_credits도 함께 올린다')
     const logText = fs.readFileSync(path.join(H, 'pickle-sessions', A.id + '.log'), 'utf8')
     assert.match(logText, /피클 한도 72%/, '다리 로그에 남은 한도가 남는다')
     assert.doesNotMatch(logText, /test-|login_session_token/, '로그에 세션 값을 남기지 않는다')

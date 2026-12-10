@@ -98,11 +98,12 @@ function client() {
 
 // ---- 남은 한도(12-10): 다리가 이미 열어 둔 이벤트 줄기의 usage(credits·plan)로 남은 한도 %를 계산해 대화방 서버에 올린다 ----
 // 피클 서버를 새로 부르지 않는다(세션·로그인 줄기 그대로). 값이 바뀔 때만 올리고, 실패하면 다음 이벤트에서 다시 올린다
+// 티켓(tickets/ticket_credits)도 CreditUsage에 있으면 함께 올린다(링콩 연동). startSession(POST /api/session)은 부르지 않는다.
 let lastQuota = ''
 function reportQuota(usage) {
   const quota = quotaOf(usage)
   if (!quota) return
-  const key = [quota.remainingPct, quota.remaining, quota.allowance, quota.used, quota.exhausted].join('|')
+  const key = [quota.remainingPct, quota.usedPct, quota.remaining, quota.allowance, quota.used, quota.tickets, quota.ticketCredits, quota.exhausted].join('|')
   if (key === lastQuota) return
   lastQuota = key
   if (quota.remainingPct != null) log('피클 한도', `${quota.remainingPct}%`, quota.exhausted ? '(소진)' : '')

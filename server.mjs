@@ -193,7 +193,7 @@ const pickleAvatar = (id) => pickleAvatarIn(id, profiles(), readPickles(HOME))
 const pickleMachine = () => {
   const pr = profiles()
   const sessions = readPickles(HOME).filter((p) => pkConnected(HOME, p.id) || Date.now() - (pickleSeen.get(p.id) || 0) < 35000)
-    .map((p) => ({ id: p.id, key: 'pickle:' + p.id, pickleId: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), status: pkRunning(HOME, p.id) || Date.now() - (pickleSeen.get(p.id) || 0) < 35000 ? 'idle' : 'resting', program: true, machine: PICKLE, harness: 'pickle', mux: '피클' }))
+    .map((p) => ({ id: p.id, key: 'pickle:' + p.id, pickleId: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), status: pkRunning(HOME, p.id) || Date.now() - (pickleSeen.get(p.id) || 0) < 35000 ? 'idle' : 'resting', program: true, machine: PICKLE, harness: 'pickle', mux: '피클', ...pkQuota(p.id) }))   // 초대 목록(GET /api/peers?v=2 포함)에도 설정·방 people[]와 같은 quota / quotaRemainingPct(모르면 null)를 붙인다 — 링콩 연동(12-10)
   return { id: PICKLE, label: '피클', error: null, sessions }
 }
 // 피클 다리 자가 복구(12-09): 「연결됨 + 자동 실행 등록됨 + 안 돌고 있음」인 피클을 다시 켠다.
