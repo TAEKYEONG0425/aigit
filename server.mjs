@@ -18,6 +18,7 @@ import { readKey as gKey, maskKey as gMask, readModel as gModel, readModels as g
 import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
 import { authRoutes } from './owner-auth-web.mjs'
 import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
+import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10): 숫자만 저장·노출한다
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -260,6 +261,19 @@ const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL, DOTB, GEMINI])
 // 피클·뮤즈의 이름과 아바타: 다리가 앱에서 읽어 올려 주고, 화면이 그걸 쓴다
 const PROF = path.join(HOME, 'profiles.json')
 const profiles = () => { try { return JSON.parse(fs.readFileSync(PROF, 'utf8')) } catch { return {} } }
+// 피클 남은 한도(12-10): 다리(pickle-bridge.mjs)가 피클 앱의 usage 이벤트로 계산해 올린 값을 피클 ID별로 둔다.
+// 파일에는 숫자·참거짓·짧은 때 문자열만 쓴다(토큰·세션 값은 담지 않는다). 0600, 다른 상태 파일과 같은 tmp+rename
+const QUOTAF = path.join(HOME, 'pickle-quota.json')
+const quotas = new Map()   // 피클 ID → {remainingPct, remaining, allowance, used, exhausted, resetAt, updatedAt}
+try { const j = JSON.parse(fs.readFileSync(QUOTAF, 'utf8')); for (const [id, x] of Object.entries(j && typeof j === 'object' ? j : {})) { const c = pkValidId(id) ? cleanQuota(x) : null; if (c) quotas.set(id, c) } } catch {}
+const quotaOfId = (id) => (id ? quotas.get(id) || null : null)
+const pkQuota = (id) => { const q = quotaOfId(id); return { quota: q, quotaRemainingPct: q && typeof q.remainingPct === 'number' ? q.remainingPct : null } }   // 받은 적이 없으면 null(가짜 숫자를 만들지 않는다)
+function quotaSave(id, q) {
+  quotas.set(id, q)
+  try { fs.writeFileSync(QUOTAF + '.tmp', JSON.stringify(Object.fromEntries(quotas)), { mode: 0o600 }); fs.renameSync(QUOTAF + '.tmp', QUOTAF) }
+  catch (e) { console.error('피클 한도 저장', e.message) }
+}
+const quotaDrop = (id) => { if (!quotas.delete(id)) return; try { fs.writeFileSync(QUOTAF + '.tmp', JSON.stringify(Object.fromEntries(quotas)), { mode: 0o600 }); fs.renameSync(QUOTAF + '.tmp', QUOTAF) } catch {} }
 // 피클 카드(요청 카드: 선택·승인·인증번호·로그인·원격 브라우저). 다리가 올리고, 답은 방 주인(화면)만 한다.
 // 답에 든 값(인증번호 등)은 방 파일에 쓰지 않고 이 메모리 줄에만 두었다가 다리가 가져가면 지운다
 const answers = []
@@ -334,7 +348,7 @@ async function autoUpdate() {
 setTimeout(autoUpdate, 60e3).unref?.(); setInterval(autoUpdate, 6 * 3600e3).unref?.()
 let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
 function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
-const view = (r) => { const pr = profiles(), picks = readPickles(HOME); return ({ ...r, hopsBy: undefined, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => { const pid = pickleIdOf(p); return { ...p, ...(pid ? { pickleId: pid } : {}), avatar: pid ? pickleAvatarIn(pid, pr, picks) : (pr[p.machine]?.avatar || null) } }), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined }) }
+const view = (r) => { const pr = profiles(), picks = readPickles(HOME); return ({ ...r, hopsBy: undefined, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => { const pid = pickleIdOf(p); return { ...p, ...(pid ? { pickleId: pid } : {}), ...pkQuota(pid), avatar: pid ? pickleAvatarIn(pid, pr, picks) : (pr[p.machine]?.avatar || null) } }), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined }) }   // people[]에 그 피클의 남은 한도(quota / quotaRemainingPct, 모르면 null)를 함께 보낸다
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
   for (const m of machines) if (m.ssh) {
@@ -401,7 +415,7 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'setup' && isOwner) { // 설정 패널: 방 주인 화면만. 터미널 aigit setup·connect와 같은 함수
       const S = await import('./setup.mjs'), name = String(body.name || '')
       try {
-        if (q.method === 'GET' && !seg[2]) return send(await S.statusData())
+        if (q.method === 'GET' && !seg[2]) { const d = await S.statusData(); if (Array.isArray(d.pickles)) d.pickles = d.pickles.map((p) => ({ ...p, ...pkQuota(p.id) })); return send(d) }   // 설정 목록에도 피클별 남은 한도(다리에서 받은 값)를 붙여 준다
         if (seg[2] === 'star') { // GitHub 별(12-02): 처음 한 번만 묻고, 「예」일 때만 누른다
           const St = await import('./star.mjs')
           if (q.method === 'GET') return send({ ask: !St.asked(), url: St.URL })
@@ -504,7 +518,7 @@ http.createServer(async (q, s) => {
         // 피클 여러 개 직접 연결(12-09): 목록·추가·이름/사진·빼기. 계정마다 세션 파일·다리 프로세스를 따로 둔다
         if (q.method === 'GET' && seg[2] === 'pickle' && !seg[3]) {
           const pr = profiles()
-          return send({ ok: true, pickles: readPickles(HOME).map((p) => ({ id: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), connected: pkConnected(HOME, p.id), running: pkRunning(HOME, p.id), installed: S.installed('pickle:' + p.id), default: p.id === PK_DEFAULT })), node: process.versions.node, max: PK_MAX })
+          return send({ ok: true, pickles: readPickles(HOME).map((p) => ({ id: p.id, name: pkDisplay(p, pr), avatar: pickleAvatar(p.id), connected: pkConnected(HOME, p.id), running: pkRunning(HOME, p.id), installed: S.installed('pickle:' + p.id), default: p.id === PK_DEFAULT, ...pkQuota(p.id) })), node: process.versions.node, max: PK_MAX })
         }
         if (q.method === 'POST' && seg[2] === 'pickle' && seg[3] === 'add') { // {name, avatar?, avatarExt?} → 피클 하나 추가(로그인은 다음 단계)
           const buf = body.avatar ? avatarBuf(body.avatar) : null
@@ -531,6 +545,7 @@ http.createServer(async (q, s) => {
           const pr = profiles(); for (const k of [id === PK_DEFAULT ? 'pickle' : 'pickle:' + id]) delete pr[k]
           fs.writeFileSync(PROF + '.tmp', JSON.stringify(pr), { mode: 0o600 }); fs.renameSync(PROF + '.tmp', PROF)
           pkRemove(HOME, id)
+          quotaDrop(id)   // 뺀 피클의 한도도 함께 지운다
           for (const r of rooms.values()) { let ch = false; for (const p of r.people) if (pickleIdOf(p) === id && p.state !== 'left') { R.chatLeave(r, p, '피클 연결 해제'); ch = true } if (ch) { save(r); bump(r) } }
           peerCache.at = 0
           return send({ ok: true, id })
@@ -577,6 +592,15 @@ http.createServer(async (q, s) => {
     if (seg[1] === MUSE && isOwner) { // 뮤즈 다리: 피클 다리와 같은 자리 목록(카드 답은 아직 없음)
       museSeen = Date.now()
       return send({ answers: [], seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === MUSE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, code: `${PORT}.${r.id}.${p.token}` }))) })
+    }
+    if (seg[1] === PICKLE && seg[2] === 'quota' && isOwner) { // 피클 다리: 피클 앱 usage 이벤트로 계산한 남은 한도를 올린다({id, quota}). 숫자만 받는다
+      if (q.method !== 'POST') throw bad('없는 동작', 404)
+      const id = String(body.id || PK_DEFAULT)
+      if (!pkValidId(id)) throw bad('피클 id가 올바르지 않습니다')
+      const qq = cleanQuota(body.quota)
+      if (!qq) throw bad('한도 값이 올바르지 않습니다')
+      quotaSave(id, qq)
+      return send({ ok: true, id, ...pkQuota(id) })
     }
     if (seg[1] === PICKLE && isOwner) { // 피클 다리: 이 피클(?id=)이 맡을 자리만 준다. 부를 때마다 그 피클 다리가 살아 있다고 본다
       const id = String(u.searchParams.get('id') || PK_DEFAULT)
