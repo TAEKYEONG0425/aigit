@@ -294,6 +294,11 @@ const withPickle = async () => [...await Promise.all(machines.map(peersOf)), pic
 const open = () => [...rooms.values()].filter((r) => r.ready && r.status !== 'done')
 function deskCheck() { for (const d of [...desks]) { const out = []; for (const r of open()) { out.push(...hand(r, 10 - out.length)) } if (out.length) return d(out) } }
 const waiters = new Set()
+// 공개 신호(12-10): 외부 에이전트(뮤즈 cung 등)의 훅이 방의 「새 글 유무」만 싸게 기다리는 대기자. 돌려주는 것은 { ok, next, changed } 뿐이고
+// 글 본문·작성자·방 제목·참가자·토큰은 절대 싣지 않는다. 열쇠 없이 부를 수 있으므로 한 IP 10·한 방 50·서버 500으로 동시 대기자를 막는다
+const sigWaiters = new Set(), sigByIp = new Map()
+const SIG_MAX_WAIT = 50, SIG_WAIT_IP = 10, SIG_WAIT_ROOM = 50, SIG_WAIT_ALL = 500
+const sigRoom = (r) => { let n = 0; for (const w of sigWaiters) if (w.r === r) n++; return n }
 // 웹 손님 이름·사진(12-03): 에이전트가 MCP 도구(aigit_profile)로 자기 원래 이름과 아바타를 알려 주면 그대로 쓴다. 방에 있는 그 손님 참가자 이름도 바꾼다
 function guestProfile(gid, rawName, img) {
   const n = WEBS.read(), g = n.guests.find((x) => x.id === gid); if (!g) throw new Error('없는 손님입니다')
@@ -347,7 +352,7 @@ async function autoUpdate() {
 }
 setTimeout(autoUpdate, 60e3).unref?.(); setInterval(autoUpdate, 6 * 3600e3).unref?.()
 let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
-function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
+function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); for (const w of [...sigWaiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }   // 새 글이 올라오면 신호 대기자도 같은 순간에 깨운다(0.1초 안)
 const view = (r) => { const pr = profiles(), picks = readPickles(HOME); return ({ ...r, hopsBy: undefined, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => { const pid = pickleIdOf(p); return { ...p, ...(pid ? { pickleId: pid } : {}), ...pkQuota(pid), avatar: pid ? pickleAvatarIn(pid, pr, picks) : (pr[p.machine]?.avatar || null) } }), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined }) }   // people[]에 그 피클의 남은 한도(quota / quotaRemainingPct, 모르면 null)를 함께 보낸다
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
@@ -371,7 +376,7 @@ http.createServer(async (q, s) => {
     const fhost = (loopback && xfh) || host, proto = String(q.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (tsHost() ? 'https' : 'http')
     const origin = `${proto}://${fhost}`
     // 로컬(127.0.0.1·Tailscale serve)이 아니어도 ①로그인·QR·인증 API ②유효한 방 주인 인증(열쇠 헤더·세션 쿠키)이면 공개 HTTPS 도메인에서 연다(12-09). 그 바깥의 미인증 접근은 그대로 막는다
-    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth')
+    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth') || (seg[0] === 'api' && seg[1] === 'rooms' && seg[3] === 'signal' && seg.length === 4 && q.method === 'GET')   // 공개 신호(12-10)는 열쇠 없이: 훅이 어디서 돌아도 닿게
     if (PUBH.length && !local && !PUBH.includes(host.toLowerCase())) throw bad('허용되지 않은 주소', 403)   // 공개 호스트를 정해 두었으면 그 호스트만(로컬은 늘 그대로)
     if (!local && !isOwner && !authPath) {
       if (q.method === 'GET' && (u.pathname === '/' || u.pathname === '/index.html')) {   // 브라우저로 들어온 방 주인: ?k= 열쇠가 있으면 세션 쿠키로 바꿔 주고, 없으면 로그인 화면으로
@@ -705,6 +710,25 @@ http.createServer(async (q, s) => {
       prepare(r); return send(view(r))
     }
     const r = rooms.get(seg[2]); if (!r) throw bad('없는 방', 404)
+    // ── 공개 신호(12-10): GET /api/rooms/<id>/signal?after=<n>&wait=<0~50> — 외부 에이전트의 훅 롱폴. 열쇠 없이 부를 수 있다
+    // 돌려주는 것은 { ok, next, changed } 뿐이다. 글 본문·작성자 이름·방 제목·참가자·토큰은 어느 경우에도 싣지 않는다
+    if (seg[3] === 'signal' && seg.length === 4) {
+      if (q.method !== 'GET') throw bad('GET만 됩니다', 405)
+      if (r.archived) throw Object.assign(bad('보관한 방입니다', 410), { code: 'archived' })   // 보관한 방은 410(그만 물으라는 뜻), 없는 방은 위의 404
+      const after = Math.max(0, Math.floor(Number(u.searchParams.get('after') || u.searchParams.get('cursor') || 0) || 0))   // 0 이상 정수
+      const wait = Math.min(SIG_MAX_WAIT, Math.max(0, Number(u.searchParams.get('wait') || 0) || 0))   // 0~50초
+      const sig = () => ({ ok: true, next: r.messages.length, changed: r.messages.length > after })   // 밖으로 나가는 전부
+      if (r.messages.length > after || !wait) return send(sig())
+      const ip = String(q.headers['x-forwarded-for'] || '').split(',')[0].trim() || String(s.socket?.remoteAddress || '')
+      if ((sigByIp.get(ip) || 0) >= SIG_WAIT_IP || sigRoom(r) >= SIG_WAIT_ROOM || sigWaiters.size >= SIG_WAIT_ALL) { s.setHeader('retry-after', '5'); return send({ ok: false, error: '신호를 너무 많이 기다리고 있습니다', code: 'too_many', next: r.messages.length, changed: false }, 429) }   // 남용 방어: 기다리지 않고 바로 답한다
+      let done = false
+      const drop = () => { sigWaiters.delete(w); const n = (sigByIp.get(ip) || 1) - 1; n > 0 ? sigByIp.set(ip, n) : sigByIp.delete(ip); clearTimeout(w.t) }
+      const end = (j, c = 200) => { if (done) return; done = true; drop(); send(j, c) }
+      const w = { r, check() { if (done) return; if (!rooms.has(r.id)) return end({ ok: false, error: '없는 방', code: 'no_room' }, 404); if (r.messages.length > after) end(sig()) } }   // bump가 새 글마다 부른다
+      w.t = setTimeout(() => end(sig()), wait * 1000)   // 시간이 다 되면 changed:false로(글이 그새 왔으면 check가 먼저 답한다)
+      s.on('close', () => { if (done) return; done = true; drop() })   // 끊긴 소켓은 대기자 목록에서 지운다(누수 없음)
+      sigWaiters.add(w); sigByIp.set(ip, (sigByIp.get(ip) || 0) + 1); return
+    }
     const p = r.people.find((x) => same(tok, x.token)); if (!isOwner && !p && !(isPlugin && plugOK(r))) throw bad('권한 없음', 403)
     const act = seg[3]
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
@@ -738,9 +762,9 @@ http.createServer(async (q, s) => {
       if (q.method === 'POST' && (isOwner || p)) {
         const text = String(body.text || '').slice(0, 8000).trim(); if (!text) throw bad('보낼 글이 비었습니다')
         if (r.archived) throw bad('보관한 방입니다', 409)
-        if (p && p.machine === 'tool') R.chatPost(r, p, text, { wake: 'hops' })   // 참가자 열쇠: 그 참가자 이름으로(웹 손님과 같은 길)
-        else if (R.isChat(r)) R.chatTell(r, text)   // 방 주인 열쇠: 방 주인 이름으로 말해 참가자가 답한다
-        else R.tell(r, text)
+        if (isOwner) { if (R.isChat(r)) R.chatTell(r, text); else R.tell(r, text) }   // 방 주인 열쇠: 방 주인 이름으로 말해 참가자가 답한다
+        else if (p.machine === 'tool') R.chatPost(r, p, text, { wake: 'hops' })   // 참가자 열쇠(웹 손님·플러그인): 그 참가자 이름으로, @로 부른 사람만 깨운다(12-10)
+        else throw bad('참가자 열쇠로는 방 주인 글을 쓸 수 없습니다. 차례가 있으면 /say, 없으면 /aside로 보내 주세요', 403)   // 피클·뮤즈 열쇠가 방 주인 글을 쓰던 구멍(12-10)
         save(r); bump(r); pushOrca(r)
         return send({ ok: true, id: r.messages.length, next: r.messages.length, room: r.id })
       }
