@@ -1,13 +1,13 @@
-// 피클 남은 한도(12-10): 피클 앱의 사용량(usage) 이벤트 → 남은 한도 % → 대화방 화면 배지.
-// 여기서 보는 것: ①퍼센트 계산의 경계(0·소진·allowance 없음/0·음수·100 넘김·문자 숫자)에 NaN이 없다
-// ②SSE usage 이벤트(credits·plan)가 실제로 파싱되는지 ③다리가 그 값을 /api/pickle/quota로 올려 서버가 저장하는지
+// 피클 남은 한도(12-10): 피클 서버의 CreditUsage(세션 조회·usage 이벤트) → 남은 한도 % → 대화방 화면 배지.
+// 여기서 보는 것: ①퍼센트 계산이 공식 앱과 같은지(floor·0~100 자름·소진·allowance 없음/0·음수·문자 숫자·bonus는 계산에 넣지 않음)
+// ②SSE usage 이벤트(credits·plan)가 실제로 파싱되는지 ③다리가 시작 직후·주기로 부르는 startSession의 credits를 올리고 세션 값은 남기지 않는지
 // ④GET /api/setup/pickle·GET /api/rooms/:id people[]·GET /api/peers?v=2가 quota / quotaRemainingPct(·usedPct)를 내보내고, 모르면 null인지
 // ⑤서버를 다시 띄워도 저장한 값이 남고, 저장 파일에 토큰·세션 값이 없는지 ⑥ui-chat.html이 배지를 그리고 값이 없으면 숨기는지
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm'
 import { spawn } from 'node:child_process'
-import { quotaOf, cleanQuota } from '../pickle-quota.mjs'
+import { quotaOf, cleanQuota, pctOf } from '../pickle-quota.mjs'
 import { SseParser, toPickleEvent } from '../vendor/openpickle/src/events.ts'
 
 const D = path.resolve(import.meta.dirname, '..'), NODE = process.execPath
@@ -66,7 +66,7 @@ test('저장 값 검사: 숫자·참거짓·짧은 때만 남기고, 알 수 없
   assert.equal(q.usedPct, 28)   // usedPct는 받은 값을 믿지 않고 remainingPct에서 다시 센다
   assert.equal(q.updatedAt, '2026-12-10T00:00:00.000Z')
   assert.ok(!JSON.stringify(q).includes('tok_secret'), '토큰·세션 값은 남기지 않는다')
-  assert.deepEqual(Object.keys(q).sort(), ['allowance', 'exhausted', 'remaining', 'remainingPct', 'resetAt', 'ticketCredits', 'tickets', 'updatedAt', 'used', 'usedPct'])
+  assert.deepEqual(Object.keys(q).sort(), ['allowance', 'bonus', 'exhausted', 'remaining', 'remainingPct', 'resetAt', 'ticketCredits', 'tickets', 'updatedAt', 'used', 'usedPct'])
   assert.equal(cleanQuota({ remainingPct: 140 }).remainingPct, 100)   // 100을 넘는 값은 자른다
   assert.equal(cleanQuota({ remainingPct: 140 }).usedPct, 0)
   const t2 = cleanQuota({ remaining: 3, tickets: 2, ticket_credits: 40 })
@@ -75,6 +75,39 @@ test('저장 값 검사: 숫자·참거짓·짧은 때만 남기고, 알 수 없
   assert.deepEqual([cleanQuota({ remaining: 3, tickets: 'x' }).tickets, cleanQuota({ remaining: 3, tickets: -2 }).tickets], [null, 0], '숫자가 아닌 티켓은 null, 음수는 0')
   for (const bad of [null, undefined, {}, { token: 'x' }, '7']) assert.equal(cleanQuota(bad), null)
   assert.ok(!Number.isNaN(Date.parse(cleanQuota({ remaining: 3, updatedAt: '언제' }).updatedAt)), '잘못된 시각은 지금으로')
+})
+
+// ── ①-2 공식 앱 식(버림) 정렬 · bonus는 퍼센트에 넣지 않는다 ──
+test('한도 계산: 공식 앱(profile.rs used_percent)과 같은 버림 식이고, bonus(보너스 한도)는 퍼센트에 넣지 않는다', () => {
+  // 공식: floor((allowance - remaining) * 100 / allowance). 반올림하지 않는다
+  assert.deepEqual(pctOf(200, 144, false), { usedPct: 28, remainingPct: 72 })
+  assert.deepEqual(pctOf(200, 143, false), { usedPct: 28, remainingPct: 72 }, '28.5%는 버려 28%(반올림 29%가 아니다)')
+  assert.deepEqual(pctOf(3, 1, false), { usedPct: 66, remainingPct: 34 }, '66.6%는 66%')
+  assert.deepEqual(pctOf(7, 1, false), { usedPct: 85, remainingPct: 15 }, '85.7%는 85%')
+  assert.deepEqual(pctOf(200, 200, false), { usedPct: 0, remainingPct: 100 })
+  assert.deepEqual(pctOf(200, 0, false), { usedPct: 100, remainingPct: 0 })
+  // 공식은 used를 0~allowance로 자른다: 보너스로 남은 값이 allowance보다 커도 0%
+  assert.deepEqual(pctOf(200, 260, false), { usedPct: 0, remainingPct: 100 })
+  assert.deepEqual(pctOf(200, -40, false), { usedPct: 100, remainingPct: 0 })
+  // allowance가 0·음수·없음이면 퍼센트를 만들지 않는다(공식도 None)
+  for (const a of [0, -5, null]) assert.deepEqual(pctOf(a, 0, false), { usedPct: null, remainingPct: null })
+  // exhausted면 남은 숫자가 있어도 100/0
+  assert.deepEqual(pctOf(200, 144, true), { usedPct: 100, remainingPct: 0 })
+  assert.deepEqual(pctOf(null, null, true), { usedPct: 100, remainingPct: 0 })
+  // 남은 퍼센트와 쓴 퍼센트는 항상 100을 이룬다
+  for (const [a, r] of [[200, 144], [3, 1], [7, 1], [1000, 1]]) { const p = pctOf(a, r, false); assert.equal(p.usedPct + p.remainingPct, 100) }
+
+  // bonus는 quota에 숫자로만 담고 계산에는 넣지 않는다(공식 from_credits도 allowance·remaining만 쓴다)
+  const withBonus = quotaOf({ ...CREDIT, bonus: 500 })
+  assert.deepEqual([withBonus.usedPct, withBonus.remainingPct, withBonus.bonus], [28, 72, 500])
+  assert.deepEqual([quotaOf({ ...CREDIT, bonus: undefined }).bonus, quotaOf({ ...CREDIT, bonus: '30' }).bonus, quotaOf({ ...CREDIT, bonus: -2 }).bonus], [null, 30, 0])
+  // bonus만 와도 퍼센트를 지어내지 않는다(한도 숫자가 없으면 quota 자체를 만들지 않는다)
+  assert.equal(quotaOf({ bonus: 20 }), null)
+  assert.deepEqual([quotaOf({ remaining: 120, bonus: 20 }).remainingPct, quotaOf({ remaining: 120, bonus: 20 }).bonus], [null, 20], 'allowance가 없으면 보너스로 나누지 않는다')
+  // 저장 검사도 bonus를 숫자로만 남기고, 받은 퍼센트를 받은 채로 믿지 않고 공식 식으로 다시 센다
+  const c = cleanQuota({ ...quotaOf({ ...CREDIT, remaining: 143 }), usedPct: 99, bonus: 50 })
+  assert.deepEqual([c.usedPct, c.remainingPct, c.bonus], [28, 72, 50])
+  assert.deepEqual([cleanQuota({ remainingPct: 40 }).usedPct, cleanQuota({ remainingPct: 40, bonus: 'x' }).bonus], [60, null], 'allowance가 없으면 받은 퍼센트에서, bonus는 숫자만')
 })
 
 // ── ② SSE usage 이벤트 파싱 ──
@@ -213,7 +246,7 @@ test('다리: usage(credits) 이벤트를 받으면 남은 한도·티켓을 대
   const H = tmp(), PORT = 48969, bin = path.join(H, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[]'\n`, { mode: 0o755 })
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1', PICKLE_FAKE_USAGE: JSON.stringify({ ...CREDIT, tickets: 2, ticket_credits: 40 }) }
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1', PICKLE_FAKE_USAGE: JSON.stringify({ ...CREDIT, tickets: 2, ticket_credits: 40 }), PICKLE_FAKE_SESSION_LOG: path.join(H, 'session-calls.log') }
   const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
   let br = null
   try {
@@ -232,7 +265,68 @@ test('다리: usage(credits) 이벤트를 받으면 남은 한도·티켓을 대
     const logText = fs.readFileSync(path.join(H, 'pickle-sessions', A.id + '.log'), 'utf8')
     assert.match(logText, /피클 한도 72%/, '다리 로그에 남은 한도가 남는다')
     assert.doesNotMatch(logText, /test-|login_session_token/, '로그에 세션 값을 남기지 않는다')
+    // usage 이벤트와 별개로, 다리는 시작할 때 세션을 한 번 열어 credits를 확인한다(통화 자리는 잡지 않는다)
+    const sess = fs.readFileSync(path.join(H, 'session-calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    assert.equal(sess.length, 1, '시작할 때 세션 조회 1회')
+    assert.equal(sess[0].room_demand, 'none')
   } finally { if (br) br.kill('SIGTERM'); await stop(sv); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+})
+
+// 같은 준비(서버·피클 하나·다리)를 쓰는 시험 도우미: 피클을 하나 만들고, start()로 다리를 띄운다
+async function withBridge(PORT, extraEnv, body) {
+  const H = tmp(), bin = path.join(H, 'bin'), calls = path.join(H, 'session-calls.log')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'python3'), `#!/bin/sh\ncat >/dev/null; echo '[]'\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), PICKLE_FAKE: '1', PICKLE_FAKE_SESSION_LOG: calls, ...extraEnv }
+  const sv = spawn(NODE, [path.join(D, 'server.mjs')], { env, stdio: 'ignore' })
+  let br = null
+  try {
+    let up = false
+    for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); up = true; break } catch { await nap(100) } }
+    assert.equal(up, true, '대화방 서버가 떴다')
+    const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
+    const api = async (m, p, b) => { const x = await fetch(`http://127.0.0.1:${PORT}/api/${p}`, { method: m, headers: { 'x-agenttalk': own }, body: b === undefined ? undefined : JSON.stringify(b) }); return x.json() }
+    const P = await api('POST', 'setup/pickle/add', { name: '태콩' })
+    writeSession(H, P.id)
+    const start = () => (br = spawn(NODE, [path.join(D, 'pickle-bridge.mjs'), 'run', '--id', P.id], { env, stdio: 'ignore' }))
+    const got = async () => { let p = null; for (let i = 0; i < 60; i++) { await nap(400); p = (await api('GET', 'setup/pickle')).pickles.find((x) => x.id === P.id); if (p && p.quotaRemainingPct != null) break } return p }
+    const logText = () => fs.readFileSync(path.join(H, 'pickle-sessions', P.id + '.log'), 'utf8')
+    const callList = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim() : '').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    return await body({ H, env, api, P, start, got, logText, callList, bridge: () => br })
+  } finally { if (br) br.kill('SIGTERM'); await stop(sv); await nap(300); fs.rmSync(H, { recursive: true, force: true }) }
+}
+
+// ── ③-2 다리: 시작 직후 startSession의 credits로 한도를 올리고, 세션 값(토큰·LiveKit 주소)은 버린다 ──
+test('다리: 시작하자마자 startSession({room_demand:none})으로 한도를 올리고(초기 1회), 세션 값은 남기지 않는다', { timeout: 90000 }, async () => {
+  const SESSION_CREDIT = { ...CREDIT, used: 100, remaining: 100, tickets: 1, ticket_credits: 20, bonus: 0 }
+  await withBridge(48971, { PICKLE_FAKE_SESSION_CREDITS: JSON.stringify(SESSION_CREDIT) }, async ({ H, api, P, start, got, logText, callList }) => {
+    start()
+    const p = await got()
+    assert.equal(p?.quotaRemainingPct, 50, 'usage 이벤트가 없어도 시작 직후 세션 조회로 한도가 올라간다')
+    assert.deepEqual([p.quota.allowance, p.quota.remaining, p.quota.usedPct, p.quota.bonus], [200, 100, 50, 0])
+    assert.deepEqual([p.quota.tickets, p.quota.ticketCredits], [1, 20])
+    const calls = callList()
+    assert.equal(calls.length, 1, '다리를 켜면 세션 조회는 한 번')
+    assert.equal(calls[0].room_demand, 'none', '통화 자리를 잡지 않는 세션(room_demand: none)으로 부른다')
+    const lt = logText()
+    assert.match(lt, /피클 한도 50%/)
+    assert.doesNotMatch(lt, /sk-session-secret|live\.secret|login_session_token|test-/, '토큰·LiveKit 주소는 로그에 남기지 않는다')
+    assert.doesNotMatch(fs.readFileSync(path.join(H, 'pickle-quota.json'), 'utf8'), /sk-session-secret|live\.secret|token/i, '저장 파일에도 없다')
+    await nap(1500)
+    assert.equal(callList().length, 1, '2분 간격이 돌기 전에는 다시 부르지 않는다')
+  })
+})
+
+// ── ③-3 다리: 세션 조회가 429로 실패해도 멈추지 않고 다음 주기에 다시 부른다 ──
+test('다리: 한도 조회가 429로 실패해도 다리는 살아 있고, 다음 주기에 다시 불러 한도를 올린다', { timeout: 90000 }, async () => {
+  await withBridge(48972, { PICKLE_FAKE_SESSION_CREDITS: JSON.stringify({ ...CREDIT }), PICKLE_FAKE_SESSION_FAIL: '1', PICKLE_QUOTA_MS: '1200' }, async ({ start, got, logText, callList, bridge }) => {
+    start()
+    const p = await got()
+    assert.equal(p?.quotaRemainingPct, 72, '실패 뒤 다음 주기에 받은 한도가 올라간다')
+    assert.ok(callList().length >= 2, '첫 호출은 실패하고 다시 부른다')
+    assert.match(logText(), /한도 조회 실패/, '실패는 로그로만 남긴다')
+    assert.equal(bridge().exitCode, null, '다리는 멈추지 않았다')
+  })
 })
 
 // ── ⑥ 화면: 참여자 목록·피클 설정 목록에 「한도 72%」배지, 소진은 강조, 값이 없으면 숨김 ──

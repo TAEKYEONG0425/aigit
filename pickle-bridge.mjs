@@ -76,7 +76,18 @@ function fakeClient() {   // 시험용(PICKLE_FAKE=1): 피클 서버 없이 같�
     { id: 'req-otp', role: 'agent_request', seq: 502, state: 'pending', request: { kind: 'otp', service: '시험 서비스' } },
     { id: 'req-login', role: 'agent_request', seq: 503, state: 'pending', request: { kind: 'login', site: 'hostinger.com', service: '호스팅어 (워드프레스)', password: true, methods: ['google', 'github'], method_names: ['구글', 'GitHub'] } }]
   let gave = false
+  let sessionN = 0   // 시험용 세션 조회(POST /api/session): 초기·주기 한도 조회가 몇 번 불렸는지 센다
   return { sync: async () => ({ rooms: [{ room_id: 'fake-room', kind: 'character', last_seq: 1 }] }),
+    // 시험용: PICKLE_FAKE_SESSION_CREDITS(JSON)를 주면 그 credits를 돌려준다. PICKLE_FAKE_SESSION_FAIL=N이면 앞 N번은 429로 실패
+    // PICKLE_FAKE_SESSION_LOG=파일이면 부를 때마다 {n, room_demand}를 한 줄 남긴다(초기 1회·재시도 확인용)
+    startSession: async (o = {}) => {
+      sessionN++
+      if (process.env.PICKLE_FAKE_SESSION_LOG) { try { fs.appendFileSync(process.env.PICKLE_FAKE_SESSION_LOG, JSON.stringify({ n: sessionN, room_demand: o.room_demand ?? null }) + '\n') } catch {} }
+      if (sessionN <= Number(process.env.PICKLE_FAKE_SESSION_FAIL || 0)) { const e = new Error('POST /api/session failed with 429'); e.status = 429; throw e }
+      let credits = null
+      try { const c = JSON.parse(process.env.PICKLE_FAKE_SESSION_CREDITS || 'null'); if (c && typeof c === 'object') credits = c } catch {}
+      return { room: 'fake-room', session_id: 'fake-session-' + sessionN, token: 'sk-session-secret-' + sessionN, livekit_url: 'wss://live.secret.invalid/x', credits }
+    },
     getHistoryDelta: async () => { if (gave) return { items: [], card_states: [] }; gave = true; return { items: cardItems, card_states: [] } },
     getAttachment: async () => ({ bytes: png, contentType: 'image/png' }),
     request: async (m, p, o) => { if (p.endsWith('/live-view')) return { url: 'https://live.example.test/view/abc' }
@@ -96,18 +107,42 @@ function client() {
   return new PickleClient({ loginSession: { token, onRotate: (r) => saveToken(r.login_session_token) } })
 }
 
-// ---- 남은 한도(12-10): 다리가 이미 열어 둔 이벤트 줄기의 usage(credits·plan)로 남은 한도 %를 계산해 대화방 서버에 올린다 ----
-// 피클 서버를 새로 부르지 않는다(세션·로그인 줄기 그대로). 값이 바뀔 때만 올리고, 실패하면 다음 이벤트에서 다시 올린다
-// 티켓(tickets/ticket_credits)도 CreditUsage에 있으면 함께 올린다(링콩 연동). startSession(POST /api/session)은 부르지 않는다.
+// ---- 남은 한도(12-10): 시작할 때·2분마다 POST /api/session의 credits로 남은 한도를 받아 올린다 ----
+// 이벤트 줄기(GET /api/events)의 usage(credits·plan) 이벤트도 그대로 쓴다(다른 기기에서 쓴 값이 바로 온다).
+// startSession은 다리가 이미 가진 PickleClient(pc)로만 부른다 — 새 클라이언트·새 로그인 줄기를 만들지 않는다.
+// session.token / session.livekit_url은 통화 자리를 여는 값이라 쓰지 않고 즉시 버린다(로그·저장·전송 금지).
+// 값이 바뀔 때만 올리고, 실패하면 다음 주기·다음 이벤트에서 다시 올린다.
+// 티켓(tickets/ticket_credits)·보너스(bonus)도 CreditUsage에 있으면 함께 올린다(링콩 연동).
 let lastQuota = ''
 function reportQuota(usage) {
   const quota = quotaOf(usage)
   if (!quota) return
-  const key = [quota.remainingPct, quota.usedPct, quota.remaining, quota.allowance, quota.used, quota.tickets, quota.ticketCredits, quota.exhausted].join('|')
+  const key = [quota.remainingPct, quota.usedPct, quota.remaining, quota.allowance, quota.used, quota.bonus, quota.tickets, quota.ticketCredits, quota.exhausted].join('|')
   if (key === lastQuota) return
   lastQuota = key
   if (quota.remainingPct != null) log('피클 한도', `${quota.remainingPct}%`, quota.exhausted ? '(소진)' : '')
   api('POST', '/api/pickle/quota', { body: { id: ID, quota } }).catch((e) => { lastQuota = ''; log('한도 올리기 실패', e.message) })
+}
+// 시작하자마자 1회 + 이후 2분마다. 피클 서버가 잠깐 실패(429 등)해도 다리는 멈추지 않고 다음 주기에 다시 부른다
+const QUOTA_MS = Number(process.env.PICKLE_QUOTA_MS || 120000)   // 2분
+let quotaTimer = null, quotaBusy = false
+async function syncQuota(pc, why = '시작') {
+  if (quotaBusy) return
+  quotaBusy = true
+  try {
+    const { credits } = await pc.startSession({ room_demand: 'none' })   // 나머지 응답(room·token·livekit_url 등)은 받지 않고 버린다
+    if (credits) reportQuota(credits)
+    else log('한도 조회: 응답에 credits 없음', why)
+  } catch (e) {
+    log('한도 조회 실패(다음 주기에 다시)', why, e?.status || '', e?.message || '')   // 크래시하지 않는다
+  } finally { quotaBusy = false }
+}
+function quotaLoop(pc) {
+  syncQuota(pc, '시작')
+  if (quotaTimer) return
+  quotaTimer = setInterval(() => syncQuota(pc, '주기'), QUOTA_MS)
+  quotaTimer.unref?.()   // 타이머가 프로세스를 붙잡지 않게(다른 일이 끝나면 그대로 종료)
+  process.once('exit', () => clearInterval(quotaTimer))
 }
 
 // ---- 피클 이벤트: 한 줄기만 열어 두고 차례 하나씩 처리한다(피클 방은 하나) ----
@@ -136,6 +171,7 @@ function dead(e) { if (/session_not_found|unauthenticated/.test(String(e?.detail
 let pcRef = null
 async function stream(pc) {
   pcRef = pc
+  quotaLoop(pc)   // 시작 직후 한 번(초기 usage 프레임을 기다리지 않는다) + 2분마다 갱신
   for (let wait = 2000; ; wait = Math.min(wait * 2, 30000)) {
     try { for await (const e of pc.events()) { wait = 2000; onEvent(e) } log('피클 이벤트 줄기 닫힘, 다시 연결') }
     catch (e) { log('피클 이벤트 오류', e.message); dead(e) }
