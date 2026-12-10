@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { PickleClient } from './vendor/openpickle/src/index.ts'
+import { quotaOf } from './pickle-quota.mjs'
 import { ownerName } from './settings.mjs'
 import { paths, validId, DEFAULT_ID } from './pickles.mjs'
 
@@ -66,6 +67,7 @@ async function login() {
 }
 function fakeClient() {   // 시험용(PICKLE_FAKE=1): 피클 서버 없이 같은 이벤트 흐름을 흉내 낸다
   const q = [], wake = []
+  let usageSent = false   // 시험용 남은 한도(PICKLE_FAKE_USAGE): 줄기를 열면 usage 이벤트를 한 번 보낸다
   const push = (e) => { q.push(e); wake.splice(0).forEach((k) => k()) }
   let seq = 1000
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
@@ -79,7 +81,10 @@ function fakeClient() {   // 시험용(PICKLE_FAKE=1): 피클 서버 없이 같�
     getAttachment: async () => ({ bytes: png, contentType: 'image/png' }),
     request: async (m, p, o) => { if (p.endsWith('/live-view')) return { url: 'https://live.example.test/view/abc' }
       if (p.endsWith('/answer')) { if (p.includes('req-otp')) return { status: 'error', error: 'invalid_input', message: 'fake' }; setTimeout(() => { push({ event: 'chat', data: { kind: 'assistant', seq: ++seq, text: `<bubble>피클(시험): 카드 답(${JSON.stringify(o.body)}) 받았어요.</bubble>` } }); push({ event: 'chat', data: { kind: 'responder', state: 'chat_turn_finished' } }) }, 300); return { status: 'ok' } }
-      throw new Error('fake 404') }, async *events() { for (;;) { while (q.length) yield q.shift(); await new Promise((k) => wake.push(k)) } },
+      throw new Error('fake 404') }, async *events() {
+      if (!usageSent) { usageSent = true; try { const u = JSON.parse(process.env.PICKLE_FAKE_USAGE || ''); if (u && typeof u === 'object') yield { event: 'usage', data: u.kind === 'plan' ? { v: 1, kind: 'plan', plan: 'free', plan_rank: 0, expires_at: null, credits: u.credits || u } : { v: 1, kind: 'credits', ...u } } } catch {}
+      }
+      for (;;) { while (q.length) yield q.shift(); await new Promise((k) => wake.push(k)) } },
     sendMessage: async (room, text, { clientMsgId }) => { setTimeout(() => { push({ event: 'chat', data: { kind: 'user', id: clientMsgId, seq: ++seq } }); push({ event: 'chat', data: { kind: 'responder', state: 'chat_turn_started' } })
       push({ event: 'chat', data: { kind: 'assistant', seq: ++seq, text: `<bubble>피클(시험) 받은 글: ${JSON.stringify(text.slice(0, 160))}</bubble>` } })
       push({ event: 'chat', data: { kind: 'responder', state: 'chat_turn_finished' } }) }, 300); return { client_msg_id: clientMsgId } } }
@@ -91,12 +96,30 @@ function client() {
   return new PickleClient({ loginSession: { token, onRotate: (r) => saveToken(r.login_session_token) } })
 }
 
+// ---- 남은 한도(12-10): 다리가 이미 열어 둔 이벤트 줄기의 usage(credits·plan)로 남은 한도 %를 계산해 대화방 서버에 올린다 ----
+// 피클 서버를 새로 부르지 않는다(세션·로그인 줄기 그대로). 값이 바뀔 때만 올리고, 실패하면 다음 이벤트에서 다시 올린다
+// 티켓(tickets/ticket_credits)도 CreditUsage에 있으면 함께 올린다(링콩 연동). startSession(POST /api/session)은 부르지 않는다.
+let lastQuota = ''
+function reportQuota(usage) {
+  const quota = quotaOf(usage)
+  if (!quota) return
+  const key = [quota.remainingPct, quota.usedPct, quota.remaining, quota.allowance, quota.used, quota.tickets, quota.ticketCredits, quota.exhausted].join('|')
+  if (key === lastQuota) return
+  lastQuota = key
+  if (quota.remainingPct != null) log('피클 한도', `${quota.remainingPct}%`, quota.exhausted ? '(소진)' : '')
+  api('POST', '/api/pickle/quota', { body: { id: ID, quota } }).catch((e) => { lastQuota = ''; log('한도 올리기 실패', e.message) })
+}
+
 // ---- 피클 이벤트: 한 줄기만 열어 두고 차례 하나씩 처리한다(피클 방은 하나) ----
 const taken = new Set()   // 차례·듣기가 이미 가져간 글의 seq(따로 올리지 않는다)
 let turn = null   // {sentId, sentSeq, texts:[], notes:[], done, timer, lastAt}
 const strip = (t) => [...String(t).matchAll(/<bubble>([\s\S]*?)<\/bubble>/g)].map((m) => m[1].trim()).filter(Boolean).join('\n') || String(t).replace(/<\/?bubble>/g, '').trim()
 function onEvent(e) {
   if (e.event === 'room' && pcRef) watchCards(pcRef)   // 방이 앞으로 나가면 새 카드·카드 상태를 읽는다
+  if (e.event === 'usage' && e.data) {   // credits: CreditUsage 그대로, plan: {plan, credits}. 에너지·젤리 이벤트는 한도와 상관없다
+    if (e.data.kind === 'credits') reportQuota(e.data)
+    else if (e.data.kind === 'plan' && e.data.credits) reportQuota(e.data.credits)
+  }
   if (!turn || e.event !== 'chat' || !e.data) return
   const d = e.data
   if (d.kind === 'user' && d.id === turn.sentId) { turn.sentSeq = d.seq; taken.add(d.seq); return }

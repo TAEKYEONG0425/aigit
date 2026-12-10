@@ -69,6 +69,7 @@
 
 - `key`는 피클 ID로만 만든다(이름을 바꿔도 같은 피클).
 - 방을 열 때 `who: [{machine:"pickle", key:"pickle:<id>"}]`로 그 피클을 넣는다.
+- 피클 항목에는 남은 한도도 함께 온다(12-10, 설정·방 `people[]`와 같은 값): `quotaRemainingPct`(0~100 정수 또는 `null`)와 `quota` = `{remainingPct, usedPct, remaining, allowance, used, tickets, ticketCredits, exhausted, resetAt, updatedAt}`. `usedPct`는 `100 - remainingPct`다. 받은 적이 없으면 둘 다 `null`이다(가짜 숫자를 만들지 않는다). 값은 피클 앱의 `usage` 이벤트에서 계산한 마지막 값이라, 피클을 한동안 쓰지 않으면 그대로 남는다. 피클이 아닌 세션(크루·오르카 등)에는 이 필드를 붙이지 않는다.
 
 ## 5. 연결하면 다리는 반드시 떠 있다(12-09)
 
