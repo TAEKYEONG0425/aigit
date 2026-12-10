@@ -78,7 +78,8 @@ test('공개 신호: 인증 없이 새 글 유무만, 새 글엔 즉시 깨어�
   assert.deepEqual((await sig(room.id, 'after=abc')).j, { ok: true, next: 2, changed: true })
   await sig(room.id, 'after=2&wait=99999', { signal: AbortSignal.timeout(600) }).then((x) => assert.fail(`wait는 50초로 잘린다(곧바로 답하면 안 됨): ${x.text}`), (e) => assert.equal(e.name, 'TimeoutError'))   // 50초클램프 확인(끊어서)
 
-  // 7) 없는 방 404 · 보관한 방 410(구분) · GET이 아니면 405  assert.equal((await sig('ffffffff', 'after=0')).s, 404)
+  // 7) 없는 방 404 · 보관한 방 410(구분) · GET이 아니면 405
+  assert.equal((await sig('ffffffff', 'after=0')).s, 404)
   assert.equal((await sig('ffffffff', 'after=0')).j.error, '없는 방')
   await api(`rooms/${room.id}/archive`, { on: true })
   const gone = await sig(room.id, 'after=0')
