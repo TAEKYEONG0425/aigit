@@ -98,7 +98,7 @@ async function peerList() { // PC별로: 이 PC = Claude 세션 + 오르카 + �
   const [base, orca] = await Promise.all([peerCache.list ? Promise.resolve(peerCache.list) : refreshPeers(), orcaSessions()])
   if (Date.now() - peerCache.at > 12000) refreshPeers()
   const l = base.map((m) => ({ ...m, sessions: [...m.sessions] }))
-  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions, ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...dotbMachine().sessions.map((x) => ({ ...x, mux: 'Dots', harness: 'dots', machine: DOTB })), ...geminiMachine().sessions.map((x) => ({ ...x, key: 'gemini:' + x.name, mux: 'Gemini API', harness: 'gemini', machine: GEMINI })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
+  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions, ...partQuotaSessions(), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...dotbMachine().sessions.map((x) => ({ ...x, mux: 'Dots', harness: 'dots', machine: DOTB })), ...geminiMachine().sessions.map((x) => ({ ...x, key: 'gemini:' + x.name, mux: 'Gemini API', harness: 'gemini', machine: GEMINI })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
   return l
 }
 const tunnels = new Map(), tried = new Map()
@@ -274,6 +274,48 @@ function quotaSave(id, q) {
   catch (e) { console.error('피클 한도 저장', e.message) }
 }
 const quotaDrop = (id) => { if (!quotas.delete(id)) return; try { fs.writeFileSync(QUOTAF + '.tmp', JSON.stringify(Object.fromEntries(quotas)), { mode: 0o600 }); fs.renameSync(QUOTAF + '.tmp', QUOTAF) } catch {} }
+// 참가자 남은 한도 보고(12-10): 방 참가자(뮤즈 쿵·콩 등)가 자기 남은 한도(%)를 스스로 올린다. 피클 한도와 같은 cleanQuota로 검사한다.
+// 방·참가자 하나에만 붙고(키 '<방id>:<참가자id>'), 나간 참가자(state left)·보관한 방은 파일에도 초대 목록에도 남기지 않는다.
+// 파일에는 숫자·참거짓·짧은 때 문자열만 쓴다(참가자 토큰은 담지 않는다). 0600, 다른 상태 파일과 같은 tmp+rename
+const PQF = path.join(HOME, 'participant-quota.json')
+const partQuotas = new Map()   // '<방id>:<참가자id>' → { remainingPct, usedPct, exhausted, resetAt, updatedAt }
+const partKey = (rid, pid) => rid + ':' + pid
+const partLive = (r, p) => !!r && !r.archived && !!p && p.state !== 'left'
+const pctIn = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null)   // 0~100 숫자일 때만(문자열·범위 밖은 받지 않는다)
+const quotaBody = (b) => {   // { remainingPct, exhausted?, resetAt? } 또는 { quota: { … } }
+  const top = b && typeof b === 'object' && !Array.isArray(b) ? b : {}, q = top.quota
+  return q && typeof q === 'object' && !Array.isArray(q) && pctIn(q.remainingPct) !== null ? q : top
+}
+function partQuotaWrite() {
+  for (const k of [...partQuotas.keys()]) { const [rid, pid] = k.split(':'), r = rooms.get(rid); if (!partLive(r, r?.people.find((x) => x.id === pid))) partQuotas.delete(k) }
+  try { fs.writeFileSync(PQF + '.tmp', JSON.stringify(Object.fromEntries(partQuotas)), { mode: 0o600 }); fs.renameSync(PQF + '.tmp', PQF) }
+  catch (e) { console.error('참가자 한도 저장', e.message) }
+}
+try {
+  const j = JSON.parse(fs.readFileSync(PQF, 'utf8'))
+  for (const [k, x] of Object.entries(j && typeof j === 'object' ? j : {})) { const [rid, pid] = String(k).split(':'), r = rooms.get(rid); if (!partLive(r, r?.people.find((p) => p.id === pid))) continue; const c = cleanQuota(x); if (c) partQuotas.set(k, c) }
+  partQuotaWrite()   // 읽는 길에 나간 참가자·보관한 방의 옛 값을 함께 지운다
+} catch {}
+const partQuotaOf = (r, p) => (partLive(r, p) ? partQuotas.get(partKey(r.id, p.id)) || null : null)
+function partQuotaSave(r, p, q) { partQuotas.set(partKey(r.id, p.id), q); partQuotaWrite() }
+function partQuotaNote(r, p, body) {   // 글(say·aside·messages)에 함께 온 remainingPct(0~100 숫자)를 그 참가자의 한도로 남긴다
+  if (!partLive(r, p)) return null
+  const raw = quotaBody(body), pct = pctIn(raw.remainingPct)
+  if (pct === null) return null
+  const q = cleanQuota({ ...raw, remainingPct: pct }); if (!q) return null
+  partQuotaSave(r, p, q); return q
+}
+function partQuotaSessions() {   // 초대 목록(GET /api/peers?v=2): 한도를 보고한 살아 있는 참가자를 피클과 나란히 세션으로
+  const out = []
+  for (const r of rooms.values()) for (const p of r.people) {
+    if (p.machine === PICKLE) continue   // 피클은 자기 항목(pickle:<id>)에 이미 한도가 붙는다(같은 이름이 둘로 보이지 않게)
+    const q = partQuotaOf(r, p); if (!q || typeof q.remainingPct !== 'number') continue
+    out.push({ id: p.id, key: `part:${r.id}:${p.id}`, room: r.id, name: sh(p.name), machine: p.machine && p.machine !== 'tool' ? p.machine : MUSE, harness: 'muse', status: 'idle', program: true, quota: q, quotaRemainingPct: q.remainingPct })
+  }
+  const last = new Map()   // 같은 이름이 여럿이면 마지막으로 보고한 하나만
+  for (const x of out) { const k = nrm(x.name), cur = last.get(k); if (!cur || Date.parse(x.quota.updatedAt) >= Date.parse(cur.quota.updatedAt)) last.set(k, x) }
+  return [...last.values()]
+}
 // 피클 카드(요청 카드: 선택·승인·인증번호·로그인·원격 브라우저). 다리가 올리고, 답은 방 주인(화면)만 한다.
 // 답에 든 값(인증번호 등)은 방 파일에 쓰지 않고 이 메모리 줄에만 두었다가 다리가 가져가면 지운다
 const answers = []
@@ -740,6 +782,23 @@ http.createServer(async (q, s) => {
     const act = seg[3]
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     if (q.method === 'POST' && isOwner && act === 'plugins') { r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
+    // ── 참가자 한도 보고(12-10): POST /api/rooms/<id>/quota { remainingPct: 0~100, exhausted?, resetAt? }( 또는 { quota: { … } })
+    // 부른 참가자 자신의 한도로 남긴다(참가자 열쇠 — x-agenttalk·x-mailbox-key·Authorization: Bearer). 방 주인은 pid로 지정(살아 있는 참가자가 하나면 생략 가능)
+    if (q.method === 'POST' && act === 'quota') {
+      if (!isOwner && (!p || p.state === 'left')) throw bad('권한 없음', 403)
+      if (r.archived) throw bad('보관한 방입니다', 409)
+      const raw = quotaBody(body), pct = pctIn(raw.remainingPct)
+      if (pct === null) throw bad('remainingPct(0~100 숫자)가 필요합니다')   // 값이 없거나 0~100 밖(150)·숫자가 아니면 받지 않는다
+      const live = r.people.filter((x) => x.state !== 'left'), want = isOwner ? String(body.pid || '') : ''
+      const who = isOwner ? (want ? r.people.find((x) => x.id === want) : live.length === 1 ? live[0] : null) : p
+      if (!who && want) throw bad('없는 참가자', 404)
+      if (!who) throw bad('한도를 기록할 참가자를 pid로 지정해 주세요')
+      if (who.state === 'left') throw bad('나간 참가자입니다', 403)
+      const qq = cleanQuota({ ...raw, remainingPct: pct })
+      if (!qq) throw bad('한도 값이 올바르지 않습니다')
+      partQuotaSave(r, who, qq)
+      return send({ ok: true, room: r.id, pid: who.id, name: sh(who.name), quota: qq, quotaRemainingPct: qq.remainingPct })
+    }
     // ── 링콩 앱(폰) 방 조회·발송(12-05): 오라클(aigit) 방이 곧 비서방이다. 복제 없이 이 방을 그대로 읽고 쓰게 한다
     // GET /api/rooms/<id>/messages?after=<n>&since=<ISO|ms>&limit=<1~100>&wait=<0~50>  → 새 글만(커서=n)
     // POST /api/rooms/<id>/messages { text }  → 방 주인 이름으로 말함(참가자 열쇠면 그 참가자 이름으로)
@@ -772,6 +831,7 @@ http.createServer(async (q, s) => {
         if (isOwner) { if (R.isChat(r)) R.chatTell(r, text); else R.tell(r, text) }   // 방 주인 열쇠: 방 주인 이름으로 말해 참가자가 답한다
         else if (p.machine === 'tool') R.chatPost(r, p, text, { wake: 'hops' })   // 참가자 열쇠(웹 손님·플러그인): 그 참가자 이름으로, @로 부른 사람만 깨운다(12-10)
         else throw bad('참가자 열쇠로는 방 주인 글을 쓸 수 없습니다. 차례가 있으면 /say, 없으면 /aside로 보내 주세요', 403)   // 피클·뮤즈 열쇠가 방 주인 글을 쓰던 구멍(12-10)
+        if (!isOwner) partQuotaNote(r, p, body)   // 글에 함께 온 남은 한도(remainingPct)도 그 참가자 것으로 남긴다(12-10)
         save(r); bump(r); pushOrca(r)
         return send({ ok: true, id: r.messages.length, next: r.messages.length, room: r.id })
       }
@@ -808,12 +868,12 @@ http.createServer(async (q, s) => {
       return send({ ok: true, added: added.length, self: selfCodes(added.filter((p) => p.machine === 'tool'), r) }) }   // 방금 더한 참가자 코드만(높음 2)
     if (q.method === 'POST' && isOwner && act === 'kick') { // 참가자 내보내기. 나간 참가자는 다음 wait에서 done을 받아 하던 일로 돌아간다
       if (!R.isChat(r)) throw bad('대화방에서만 내보낼 수 있습니다'); const x = r.people.find((y) => y.id === body.pid); if (!x) throw bad('없는 참가자', 404)
-      R.chatLeave(r, x, '내보냄'); save(r); bump(r); pushOrca(r); return send({ ok: true }) }
+      R.chatLeave(r, x, '내보냄'); partQuotaWrite(); save(r); bump(r); pushOrca(r); return send({ ok: true }) }   // 내보낸 참가자의 한도는 파일에서도 지운다
     if (q.method === 'POST' && isOwner && act === 'pin') { r.pin = !!body.on; save(r); return send({ ok: true }) }
-    if (q.method === 'POST' && isOwner && act === 'archive') { r.archived = !!body.on; save(r); return send({ ok: true }) }
+    if (q.method === 'POST' && isOwner && act === 'archive') { r.archived = !!body.on; save(r); partQuotaWrite(); return send({ ok: true }) }   // 보관한 방의 참가자 한도는 초대 목록·파일에서 뺀다
     if (q.method === 'POST' && isOwner && act === 'delete') { // 화면에서 한 번 더 묻고 부른다. 진행 중이면 먼저 끝내 참가자를 돌려보낸다
       if (r.status !== 'done') { R.finish(r, '주최자가 방을 지웠습니다.'); bump(r) }
-      rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; office?.nudge()
+      rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; partQuotaWrite(); office?.nudge()
       return send({ ok: true })
     }
     if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if (R.isChat(r)) {
@@ -842,7 +902,7 @@ http.createServer(async (q, s) => {
     if (!p) throw bad('권한 없음', 403)
     if (q.method === 'POST' && p && p.machine === 'tool' && act === 'post') { R.chatPost(r, p, body.text || ''); save(r); bump(r); pushOrca(r); return send({ ok: true, n: r.messages.length }) } // 플러그인 참가자: 차례 없이 말함
     if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'card') { upsertCard(r, body, p); save(r); bump(r); return send({ ok: true }) } // 차례와 상관없이 올림(어느 피클의 카드인지 함께 남긴다)
-    if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'aside') { if (r.status === 'done') throw bad('끝난 회의입니다'); if (p.state === 'left') throw bad('방에서 나간 참가자입니다', 403); R.post(r, p.name, body.text || '', 'talk', p.id); keepSrc(r, body.src); save(r); bump(r); return send({ ok: true }) }
+    if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'aside') { if (r.status === 'done') throw bad('끝난 회의입니다'); if (p.state === 'left') throw bad('방에서 나간 참가자입니다', 403); R.post(r, p.name, body.text || '', 'talk', p.id); partQuotaNote(r, p, body); keepSrc(r, body.src); save(r); bump(r); return send({ ok: true }) }
     if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'choose') {   // 휴대폰 앱에서 단추를 누름: 그 말을 가진 가장 최근 글의 단추를 눌린 것으로
       const want = String(body.prompt || ''); const m = [...r.messages].reverse().find((x) => x.by === p.id && x.chosen == null && promptsOf(x.text).includes(want))
       if (!m) return send({ ok: false }); m.chosen = promptsOf(m.text).indexOf(want); save(r); bump(r); return send({ ok: true, n: m.n }) } // 카드에 답한 뒤 피클이 한 말
@@ -850,6 +910,7 @@ http.createServer(async (q, s) => {
       if (body.req && body.req === p.lastReq) return send({ ok: true }) // 응답이 사라져 다시 온 같은 요청
       if (R.isChat(r)) { if (act === 'reach') throw bad('대화방에는 진행자가 없습니다'); act === 'say' ? R.chatSay(r, p, body.text || '') : act === 'pass' ? R.chatPass(r, p) : R.chatLeave(r, p); if (act === 'say' && PROGRAMS.has(p.machine)) keepSrc(r, body.src); pushOrca(r) }
       else if (act === 'say') R.say(r, p, body.text || ''); else R[act](r, p)
+      if (act === 'say') partQuotaNote(r, p, body)   // 말하면서 함께 온 남은 한도도 그 참가자 것으로 남긴다(12-10)
       p.lastReq = body.req; save(r); bump(r); return send({ ok: true })
     }
     if (q.method === 'GET' && act === 'wait') {

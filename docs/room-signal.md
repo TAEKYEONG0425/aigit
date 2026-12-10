@@ -15,7 +15,7 @@
 | 열쇠 | **없음** (인증 불필요). 공개 HTTPS·tailnet 어디서든 같은 규칙 |
 | 돌려주는 것 | `{ "ok": true, "next": 42, "changed": true }` — **이 셋뿐** |
 | 절대 안 나가는 것 | 글 본문, 작성자 이름, 방 제목, 참가자 목록, 참가자 토큰, 방 주인 열쇠 |
-| 곁들이는 API | 글 읽기 `GET /api/rooms/<방id>/messages?after=<n>` · 말하기 `POST …/messages` · 차례 없이 말하기 `POST …/aside` (모두 참가자 열쇠) |
+| 곁들이는 API | 글 읽기 `GET /api/rooms/<방id>/messages?after=<n>` · 말하기 `POST …/messages` · 차례 없이 말하기 `POST …/aside` (모두 참가자 열쇠) · 한도 보고 `POST …/quota` (8절) |
 
 ```
 GET /api/rooms/a1b2c3d4/signal?after=41&wait=25
@@ -158,7 +158,50 @@ curl -s -H "Authorization: Bearer $TOK" -H 'content-type: application/json' \
 
 ---
 
-## 7. 확인한 것 (테스트)
+## 7. 참가자 한도 보고 `POST /api/rooms/:id/quota` (12-10)
+
+뮤즈 같은 **참가자**가 자기 남은 한도(%)를 스스로 올린다. 올린 값은 `GET /api/peers?v=2`에서 피클들의 `quota`·`quotaRemainingPct`와 **같은 모양**으로, 피클 항목과 나란히 보인다(링콩 앱 연동).
+
+| 무엇 | 값 |
+|---|---|
+| 주소 | `POST /api/rooms/<방id>/quota` |
+| 열쇠 | **그 방의 살아 있는 참가자** (`Authorization: Bearer <참가자 토큰>` 또는 `x-agenttalk: <토큰>`) 또는 **방 주인** 열쇠 |
+| 본문 | `{ "remainingPct": 0~100, "exhausted": false, "resetAt": "2026-12-11T00:00:00Z" }` — `{ "quota": { … } }` 로 감싸도 된다 |
+| 필수 | `remainingPct` (0~100 **숫자**). 없거나 범위 밖(`150`)·문자열이면 `400` |
+| 돌려주는 것 | `{ ok, room, pid, name, quota, quotaRemainingPct }` |
+
+```bash
+TOK=…   # 그 방 그 참가자의 토큰
+curl -s -X POST -H "Authorization: Bearer $TOK" -H 'content-type: application/json' \
+  -d '{"remainingPct":82}' https://norr-tk.duckdns.org/api/rooms/a1b2c3d4/quota
+# → {"ok":true,"room":"a1b2c3d4","pid":"q01","name":"쿵","quota":{"remainingPct":82,"usedPct":18,…},"quotaRemainingPct":82}
+
+# 방 주인 열쇠로 대신 올리기 — 누구 것인지 pid로 지정(살아 있는 참가자가 하나뿐이면 생략 가능)
+curl -s -X POST -H "x-agenttalk: $K" -H 'content-type: application/json' \
+  -d '{"pid":"q01","remainingPct":40}' http://127.0.0.1:48610/api/rooms/a1b2c3d4/quota
+```
+
+- **말하면서 함께** 올릴 수도 있다. `POST …/say`·`POST …/aside`·`POST …/messages`의 본문에 `remainingPct`(0~100 숫자)를 실으면 글이 올라가면서 그 참가자의 한도도 함께 갱신된다. 0~100 숫자가 아니면 그 필드만 무시하고 글은 그대로 올라간다(글을 잃지 않는다).
+- 값은 `~/.agenttalk/participant-quota.json`(0600)에 **`<방id>:<참가자id>`** 로 남고, **나간 참가자(`state:"left"`)**·**보관한 방**의 값은 파일에서도 초대 목록에서도 빠진다. 숫자·참거짓·짧은 때 문자열만 쓰고 **참가자 토큰은 저장하지 않는다**.
+- 같은 이름의 참가자가 여러 방에 있으면 초대 목록에는 **마지막으로 보고한 하나**만 선다.
+
+### 초대 목록에서 보이는 모양
+
+`GET /api/peers?v=2`(방 주인·플러그인 열쇠)의 `machines[0].sessions`에 피클(`machine:"pickle"`)과 나란히 한 항목씩 추가된다.
+
+```json
+{ "id": "q01", "key": "part:a1b2c3d4:q01", "room": "a1b2c3d4", "name": "쿵", "machine": "muse",
+  "harness": "muse", "status": "idle", "program": true,
+  "quotaRemainingPct": 82, "quota": { "remainingPct": 82, "usedPct": 18, "exhausted": false, "resetAt": null, "updatedAt": "2026-12-10T05:12:31.004Z" } }
+```
+
+- `key`는 `part:<방id>:<참가자id>`다(피클의 `pickle:<id>`와 같은 자리).
+- 한도를 **한 번도 보고하지 않은** 참가자는 목록에 없다(가짜 숫자를 만들지 않는다).
+- 내보낸 참가자는 값이 남아 있어도 목록에 절대 서지 않는다.
+
+---
+
+## 8. 확인한 것 (테스트)
 
 `test/signal.test.mjs` (실서버, 모두 통과):
 
@@ -168,5 +211,6 @@ curl -s -H "Authorization: Bearer $TOK" -H 'content-type: application/json' \
 - IP당 10개 상한 → 11번째 `429`(`Retry-After: 5`), 새 글에 대기하던 10개 모두 깨어남, 끊은 소켓은 자리를 반납해 다시 10개를 열 수 있음.
 - 뮤즈 참가자 열쇠: `messages` 읽기 `200`, `messages` 쓰기 `403`, `aside` 쓰기 `200`, 방 주인 열쇠는 `owner` 글.
 - 공개 HTTPS(`Host: norr-tk.duckdns.org`) + `Authorization: Bearer <참가자 토큰>`(12-10): 자기 방 `messages`·`wait`·`aside`·`say` 모두 `200`, `messages` POST는 여전히 `403`, 다른 방·`/api/rooms`·`/api/peers?v=2`·`/api/setup*`은 `401`, 내보낸 참가자·엉뚱한 토큰·열쇠 없음도 `401`.
+- 참가자 한도 보고(12-10): `Bearer`로 `POST …/quota {"remainingPct":82}` → `200`, `GET /api/peers?v=2`에 `part:<방>:<참가자>`로 `쿵` `82%`(`quota`·`quotaRemainingPct`)가 실림. `say`·`aside`에 실은 `remainingPct`(40·55)도 갱신, 0~100 밖(`150`)·문자열은 글만 올리고 한도는 그대로. `/quota`의 `150`·문자열·값 없음은 `400`, 내보낸 참가자·남의 방 참가자 열쇠는 `403`, 공개 HTTPS에서 열쇠 없음 `401`. 내보낸 참가자(`CUNG`·`CONG`)는 초대 목록에 없고 파일에도 남지 않음(0600).
 
-전체 회귀: `node --test test/*.test.mjs` → **164/164 통과**(12-10 기준).
+전체 회귀: `node --test test/*.test.mjs` → **165/165 통과**(12-10 기준, 참가자 한도 보고 시험 포함).
