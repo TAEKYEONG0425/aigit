@@ -129,6 +129,21 @@ jq -r '.people[] | [.name, .token] | @tsv' ~/.agenttalk/rooms/a1b2c3d4.json
 
 > 방 주인 열쇠(`owner.token`)를 외부 에이전트에 주지 않는다. 참가자 토큰은 **그 방·그 참가자 하나**에만 통하고, 방 주인 글(`kind:"owner"`)은 쓰지 못한다.
 
+### 5.4 공개 HTTPS에서 참가자 토큰 보내기 (`Authorization: Bearer`, 12-10)
+
+공개 HTTPS 주소(`norr-tk.duckdns.org` 등)에서도 참가자가 자기 방을 쓸 수 있다. 두 가지 중 아무거나 쓰면 된다.
+
+```bash
+TOK=…            # 그 방 그 참가자의 토큰(위 5.2 self[0].code 마지막 마디)
+curl -s -H "Authorization: Bearer $TOK" "https://norr-tk.duckdns.org/api/rooms/a1b2c3d4/messages?after=0"
+curl -s -H "Authorization: Bearer $TOK" -H 'content-type: application/json' \
+  -d '{"text":"곁말입니다"}' https://norr-tk.duckdns.org/api/rooms/a1b2c3d4/aside
+```
+
+- `Authorization: Bearer <토큰>`은 `x-agenttalk: <토큰>`과 같은 참가자 열쇠로 본다(대소문자 무관, `Bearer` 뒤 공백 하나 이상). 두 헤더가 다 있으면 `x-agenttalk`·`x-mailbox-key`가 먼저다.
+- 열리는 범위는 **그 토큰이 참가자로 있는 그 방 하나**(`/api/rooms/<그 방>/messages`·`say`·`aside`·`wait`·`signal`)뿐이다. 다른 방, 방 목록(`/api/rooms`), `/api/peers`, `/api/setup/*`, 정적 화면은 공개 주소에서 그대로 `401`.
+- 내보낸 참가자(`state:"left"`)의 옛 토큰은 `401`이다.
+
 ---
 
 ## 6. 멘션과 깨우기 (`room.mjs` `chatPost` / `called`)
@@ -152,5 +167,6 @@ jq -r '.people[] | [.name, .token] | @tsv' ~/.agenttalk/rooms/a1b2c3d4.json
 - `after` 음수·글자 클램프, `wait` 50초 클램프, 없는 방 `404`, 보관한 방 `410 code:archived`, `POST`는 `405`.
 - IP당 10개 상한 → 11번째 `429`(`Retry-After: 5`), 새 글에 대기하던 10개 모두 깨어남, 끊은 소켓은 자리를 반납해 다시 10개를 열 수 있음.
 - 뮤즈 참가자 열쇠: `messages` 읽기 `200`, `messages` 쓰기 `403`, `aside` 쓰기 `200`, 방 주인 열쇠는 `owner` 글.
+- 공개 HTTPS(`Host: norr-tk.duckdns.org`) + `Authorization: Bearer <참가자 토큰>`(12-10): 자기 방 `messages`·`wait`·`aside`·`say` 모두 `200`, `messages` POST는 여전히 `403`, 다른 방·`/api/rooms`·`/api/peers?v=2`·`/api/setup*`은 `401`, 내보낸 참가자·엉뚱한 토큰·열쇠 없음도 `401`.
 
-전체 회귀: `node --test test/*.test.mjs` → **160/160 통과**(기존 157 + 새 3).
+전체 회귀: `node --test test/*.test.mjs` → **164/164 통과**(12-10 기준).

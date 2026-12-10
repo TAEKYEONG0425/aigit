@@ -369,7 +369,10 @@ http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
     const u = new URL(q.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
-    const host = String(q.headers.host || ''), tok = String(q.headers['x-agenttalk'] || q.headers['x-mailbox-key'] || ''), SESS = OA.who(ownerCookie(q.headers.cookie))
+    // 참가자 열쇠(12-10): x-agenttalk·x-mailbox-key가 없을 때는 표준 헤더 Authorization: Bearer <참가자 토큰>에서 읽는다(대소문자 무관).
+    // 다른 열쇠 헤더가 있으면 그쪽이 먼저다(방 주인·플러그인 열쇠를 Bearer로 덮어쓰지 못하게)
+    const bearer = (/^Bearer\s+(\S+)$/i.exec(String(q.headers.authorization || '').trim()) || [])[1] || ''
+    const host = String(q.headers.host || ''), tok = String(q.headers['x-agenttalk'] || q.headers['x-mailbox-key'] || bearer || ''), SESS = OA.who(ownerCookie(q.headers.cookie))
     const isOwner = same(tok, OWNER) || !!SESS, isPlugin = !isOwner && same(tok, PLUG)   // x-mailbox-key: 링콩 앱(폰)이 쓰는 열쇠 헤더(12-05)
     // 프록시가 Host를 127.0.0.1로 바꿔 넘기는 경우에만 X-Forwarded-Host로 실제 주소를 되살린다(그 밖에는 Host를 그대로 믿는다)
     const xfh = String(q.headers['x-forwarded-host'] || '').split(',')[0].trim(), loopback = [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(host)
@@ -378,7 +381,11 @@ http.createServer(async (q, s) => {
     // 로컬(127.0.0.1·Tailscale serve)이 아니어도 ①로그인·QR·인증 API ②유효한 방 주인 인증(열쇠 헤더·세션 쿠키)이면 공개 HTTPS 도메인에서 연다(12-09). 그 바깥의 미인증 접근은 그대로 막는다
     const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth') || (seg[0] === 'api' && seg[1] === 'rooms' && seg[3] === 'signal' && seg.length === 4 && q.method === 'GET')   // 공개 신호(12-10)는 열쇠 없이: 훅이 어디서 돌아도 닿게
     if (PUBH.length && !local && !PUBH.includes(host.toLowerCase())) throw bad('허용되지 않은 주소', 403)   // 공개 호스트를 정해 두었으면 그 호스트만(로컬은 늘 그대로)
-    if (!local && !isOwner && !authPath) {
+    // 참가자 열쇠(12-10): 공개 HTTPS에서도 참가자는 자기 방(/api/rooms/<그 방>)에만 들어갈 수 있다(글·say·aside·wait·signal).
+    // 다른 방·방 목록(/api/rooms)·/api/peers·/api/setup은 그대로 잠근다. 내보낸(state left) 참가자 토큰도 거부
+    const pRoom = seg[0] === 'api' && seg[1] === 'rooms' && seg[2] ? rooms.get(seg[2]) : null
+    const isPart = !!tok && !!pRoom && pRoom.people.some((x) => !!x.token && x.state !== 'left' && same(tok, x.token))
+    if (!local && !isOwner && !isPart && !authPath) {
       if (q.method === 'GET' && (u.pathname === '/' || u.pathname === '/index.html')) {   // 브라우저로 들어온 방 주인: ?k= 열쇠가 있으면 세션 쿠키로 바꿔 주고, 없으면 로그인 화면으로
         const k = String(u.searchParams.get('k') || '')
         if (same(k, OWNER)) { s.writeHead(303, { location: '/', 'cache-control': 'no-store', 'set-cookie': OA.cookieSet(OA.login(String(q.headers['user-agent'] || '') + ' ?k')) }); return s.end() }
