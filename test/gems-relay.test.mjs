@@ -18,6 +18,8 @@ const relay = (home = tmp(), token = TOKEN) => createGemsRelay({ home, token })
 
 // ── ① 섹션 묶기·합치기 ──
 test('섹션 묶기: 낱개 units·capital은 운용 현황(system)으로, orders·fills·positions는 계좌·체결(account)로', () => {
+  const empty = relay().snapshot()   // 아직 아무것도 안 올라온 서버: 앱은 전부 「미수신」으로 그린다
+  assert.deepEqual(empty.sections, {}); assert.equal(empty.updatedAt, null); assert.equal(empty.meta.missing.length, SECTIONS.length)
   const g = relay()
   const r = g.push({ units: [{ name: '1호 256' }], capital: { buying_power: 1000000 }, orders: [{ id: 'o1' }], fills: [], positions: [{ symbol: '005930' }], source: { gems: 'GEMS', pc_time: '2026-12-15T02:10:45+09:00' } })
   assert.deepEqual(r.received.sort(), ['account', 'system'])
