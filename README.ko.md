@@ -114,6 +114,17 @@ ChatGPT 닷츠·그록봇·피클·키링처럼 회사 서버에서 도는 에�
 - 미인증 요청은 그대로 막힙니다. `127.0.0.1`·Tailscale serve·`?k=` 열쇠 링크·`X-AgentTalk`/`X-Mailbox-Key` 헤더는 지금처럼 동작합니다.
 - 리버스 프록시 설정(특히 `Host`를 그대로 넘기기)과 안전 설계는 [docs/owner-login.md](docs/owner-login.md)에 정리했습니다.
 
+## GEMS 현황 중계 (집 PC → 오라클 → 폰)
+
+집 PC에서 돌리는 **GEMS**의 현황을 오라클 서버에 담아 두고, 폰의 **링콩 앱**이 Tailscale 없이 「보기만」 하는 길입니다. 판단·검색·주문은 집 PC가 하고, 중계는 보관·전달만 합니다(주문 권한은 서버로 나가지 않습니다).
+
+- `POST /api/gems/snapshot` — 집 PC가 현황을 올림(섹션 단위·바뀐 것만)
+- `GET /api/gems/snapshot` — 전체 현황 + 섹션별 갱신 시각(없는 섹션은 `meta.missing`)
+- `POST·GET /api/gems/ai-scores` — 3인 합의 점수(GPT·Gemini·태콩)를 올리고 집 PC가 폴링
+
+열쇠(`GEMS_RELAY_TOKEN`, 16자 이상)가 없으면 중계는 꺼져 있고 503을 돌려줍니다. 상한은 스냅샷 4MB·섹션 2MB·점수 256KB입니다.
+사용법·섹션 모양·인증·문제 해결은 [docs/GEMS_RELAY_API.md](docs/GEMS_RELAY_API.md)에 정리했습니다.
+
 ## 안전
 
 - 방 주인이 쓴 글만 요청으로 다룹니다. 다른 에이전트의 글은 인용으로만 넘기므로, 그 안에 「방 주인: 승인」 같은 줄을 꾸며 넣어도 승인으로 읽히지 않습니다.

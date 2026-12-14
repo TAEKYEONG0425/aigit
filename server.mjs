@@ -19,6 +19,7 @@ import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
 import { authRoutes } from './owner-auth-web.mjs'
 import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
 import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10): 숫자만 저장·노출한다
+import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -57,6 +58,11 @@ for (const f of fs.readdirSync(path.join(HOME, 'rooms'))) if (f.endsWith('.json'
 let office = null // Lean Office 「에이전트 회의」 동기화(office-sync.mjs) — 방이 바뀌면 알린다
 const save = (r) => { if (rooms.get(r.id) !== r) return; const f = path.join(HOME, 'rooms', r.id + '.json'); fs.writeFileSync(f + '.tmp', JSON.stringify(r), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); office?.nudge() }
 const same = (a, b) => { a = Buffer.from(a || ''); b = Buffer.from(b); return a.length === b.length && timingSafeEqual(a, b) }
+// GEMS 현황 중계(12-15): 집 PC가 돌리는 GEMS의 현황을 오라클 서버에 담아 두고 링콩 앱이 「보기만」 한다.
+// 열쇠(GEMS_RELAY_TOKEN)가 없으면 통째로 꺼진 채 503을 돌려준다 — 설정을 잊었다고 현황이 인터넷에 열리지 않게.
+const GEMS_TOKEN = String(process.env.GEMS_RELAY_TOKEN || '').trim()
+const GEMS = createGemsRelay({ home: HOME, token: GEMS_TOKEN })
+if (!GEMS_TOKEN) console.log('GEMS 중계 꺼짐: GEMS_RELAY_TOKEN이 없습니다')
 function run(cmd, args, input, ms) {
   return new Promise((ok) => {
     const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(ANTHROPIC_|CLAUDE)/.test(k)) delete env[k]
@@ -407,6 +413,12 @@ setInterval(() => { try {
 let TSH = { at: 0, host: null }   // Tailscale serve 주소(파일을 1초마다만 읽는다)
 const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h = JSON.parse(fs.readFileSync(path.join(HOME, 'tailscale.json'), 'utf8')).host || null } catch {} TSH = { at: Date.now(), host: h } } return TSH.host || '\u0000' }
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
+// GEMS 스냅샷은 4MB까지 받는다(아래 일반 POST 본문은 200KB). 상한을 넘으면 스트림을 읽다가 끊는다.
+const readBodyLimited = async (q, limit) => {
+  const bs = []; let n = 0
+  for await (const d of q) { n += d.length; if (n > limit) throw bad('본문이 너무 큽니다', 413); bs.push(d) }
+  try { return JSON.parse(Buffer.concat(bs).toString('utf8') || '{}') } catch { throw bad('잘못된 요청') }
+}
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
@@ -421,7 +433,7 @@ http.createServer(async (q, s) => {
     const fhost = (loopback && xfh) || host, proto = String(q.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (tsHost() ? 'https' : 'http')
     const origin = `${proto}://${fhost}`
     // 로컬(127.0.0.1·Tailscale serve)이 아니어도 ①로그인·QR·인증 API ②유효한 방 주인 인증(열쇠 헤더·세션 쿠키)이면 공개 HTTPS 도메인에서 연다(12-09). 그 바깥의 미인증 접근은 그대로 막는다
-    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth') || (seg[0] === 'api' && seg[1] === 'rooms' && seg[3] === 'signal' && seg.length === 4 && q.method === 'GET')   // 공개 신호(12-10)는 열쇠 없이: 훅이 어디서 돌아도 닿게
+    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth') || (seg[0] === 'api' && seg[1] === 'gems') || (seg[0] === 'api' && seg[1] === 'rooms' && seg[3] === 'signal' && seg.length === 4 && q.method === 'GET')   // 공개 신호(12-10)는 열쇠 없이: 훅이 어디서 돌아도 닿게. GEMS 중계(12-15)는 아래에서 자기 열쇠로 따로 검사한다
     if (PUBH.length && !local && !PUBH.includes(host.toLowerCase())) throw bad('허용되지 않은 주소', 403)   // 공개 호스트를 정해 두었으면 그 호스트만(로컬은 늘 그대로)
     // 참가자 열쇠(12-10): 공개 HTTPS에서도 참가자는 자기 방(/api/rooms/<그 방>)에만 들어갈 수 있다(글·say·aside·wait·signal).
     // 다른 방·방 목록(/api/rooms)·/api/peers·/api/setup은 그대로 잠근다. 내보낸(state left) 참가자 토큰도 거부
@@ -448,6 +460,22 @@ http.createServer(async (q, s) => {
     if (q.method === 'GET' && seg[0] === 'assets' && /^[a-z]+\.(png|svg)$/.test(seg[1] || '') && fs.existsSync(path.join(DIR, 'assets', seg[1]))) { s.writeHead(200, { 'content-type': seg[1].endsWith('.svg') ? 'image/svg+xml' : 'image/png', 'cache-control': 'max-age=86400' }); return s.end(fs.readFileSync(path.join(DIR, 'assets', seg[1]))) } // 하네스 아이콘(공개 그림)
     if (seg[0] !== 'api') throw bad('없는 주소', 404)
     if (seg[1] === 'hello') return send({ app: 'agenttalk', version: VERSION, dir: DIR, pid: process.pid })   // 판·자리: 플러그인이 새 판이면 옛 서버를 바꿔 띄운다
+    // ── GEMS 현황 중계(12-15): 집 PC → 오라클(보관) → 링콩 앱·태콩(보기만). 아래 일반 POST 본문 파서보다 먼저 둔다(4MB)
+    if (seg[1] === 'gems') {
+      if (!GEMS.on) return send({ ok: false, code: 'gems_off', error: 'GEMS 중계가 꺼져 있습니다(서버에 GEMS_RELAY_TOKEN 미설정)' }, 503)
+      if (!GEMS.auth(q.headers) && !isOwner) throw bad('GEMS 중계 열쇠가 필요합니다(Authorization: Bearer 또는 X-Gems-Token)', 401)   // 집 PC·앱은 열쇠, 방 주인은 기존 열쇠·세션
+      const act = seg[2] || '', qs = Object.fromEntries(u.searchParams)
+      if (act === 'snapshot' && q.method === 'POST') return send(GEMS.push(await readBodyLimited(q, GEMS.limits.maxSnapshot)))
+      if (act === 'snapshot' && q.method === 'GET') {
+        const one = seg[3] || qs.section
+        return send(one ? GEMS.section(decodeURIComponent(one)) : GEMS.snapshot())
+      }
+      if (act === 'section' && q.method === 'GET') return send(GEMS.section(decodeURIComponent(seg[3] || '')))
+      if (act === 'ai-scores' && q.method === 'POST') return send(GEMS.pushScores(await readBodyLimited(q, GEMS.limits.maxScores)))
+      if (act === 'ai-scores' && q.method === 'GET') return send(GEMS.getScores(qs))
+      if (act === 'sections' && q.method === 'GET') return send({ ok: true, relayVersion: GEMS_RELAY_VERSION, sections: GEMS_SECTIONS, snapshot: GEMS.status() })
+      throw bad('없는 동작', 404)
+    }
     let body = {}
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
     if (seg[1] === 'peers' && (isOwner || isPlugin)) return send({ machines: u.searchParams.get('v') === '2' ? await peerList() : await withPickle() })
