@@ -13,7 +13,8 @@ import { timingSafeEqual } from 'node:crypto'
 
 export const RELAY_VERSION = 'gems-relay-1'
 // 화면(메뉴)과 같은 순서. 운용 현황은 system·units·capital, 계좌·체결은 account·orders·fills·positions를 한 섹션에 담는다.
-export const SECTIONS = ['system', 'closing_candidates', 'search_history', 'journal', 'performance', 'searchers', 'account', 'connections', 'news']
+// 장중 검색(intraday_candidates)은 12-15에 새로 생긴 장중 검색기가 잡은 종목 — 종가 검색(closing_candidates)과 같은 모양.
+export const SECTIONS = ['system', 'intraday_candidates', 'closing_candidates', 'search_history', 'journal', 'performance', 'searchers', 'account', 'connections', 'news']
 // 집 PC가 섹션을 나누지 않고 낱개로 올릴 때 어느 섹션에 담을지(예: { units: [...] } → system.units)
 const ALIASES = { units: 'system', capital: 'system', orders: 'account', fills: 'account', positions: 'account' }
 const DANGER = new Set(['__proto__', 'constructor', 'prototype'])

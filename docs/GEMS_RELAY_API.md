@@ -75,6 +75,7 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/snapshot \
       "system": { "system": { "live": false, "emergency_stop": false, "session": "장외" },
                   "units": [ { "no": 1, "name": "256", "runner": "승인 확인", "holdings": 0, "filled_week": 0, "pending": 0, "last_decision": "판단 기록 없음" } ],
                   "capital": { "buying_power": 1000000, "loss_limit": null, "cost": 0, "currency": "KRW" } },
+      "intraday_candidates": { "candidates": [ { "symbol": "000660", "name": "SK하이닉스", "score": 78, "found_at": "2026-12-15T10:12:30+09:00" } ] },
       "closing_candidates": { "candidates": [ { "symbol": "005930", "name": "삼성전자", "score": 82 } ] }
     }
   }'
@@ -89,7 +90,7 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/snapshot \
 
 ```json
 { "ok": true, "relayVersion": "gems-relay-1", "updatedAt": "2026-12-14T17:18:18.225Z",
-  "received": ["system", "closing_candidates"], "ignored": [],
+  "received": ["system", "intraday_candidates", "closing_candidates"], "ignored": [],
   "bytes": 352, "missing": ["search_history", "journal", "performance", "searchers", "account", "connections", "news"] }
 ```
 
@@ -101,6 +102,7 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/snapshot \
 | 섹션 | PC 메뉴 | 담을 것(권장) |
 |---|---|---|
 | `system` | 운용 현황 | `system`(실거래·긴급정지·세션·운영 시간대·API 예상 비용), `units`(1~6호+공동·미분류: 매수 검색기·선택·공통 실행기·보유·누적 체결·미체결·최근 판단/차단 이유), `capital`(초기 운용 상태·매수 여력·손실한도·누적 비용) |
+| `intraday_candidates` | 장중 검색 | `candidates`: 장중 검색기가 잡은 종목·이름·점수·근거·발견 시각(`found_at`) — 종가 검색(`closing_candidates`)과 같은 모양, 3인 합의 점수는 `ai_scores`(아래) 참고 |
 | `closing_candidates` | 종가 검색 | `candidates`: 종목·이름·점수·근거, 3인 합의 점수는 `ai_scores`(아래) 참고 |
 | `search_history` | 검색 기록 | `rows`: 시각·검색기·조건·결과 수 |
 | `journal` | 매매일지 | `entries`: 날짜·종목·매수/매도·수량·가격·손익·메모 |

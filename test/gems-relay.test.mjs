@@ -1,5 +1,5 @@
 // GEMS 현황 중계(12-15): 집 PC가 올린 현황 JSON을 오라클 서버가 보관하고 링콩 앱·태콩이 읽기만 하는지.
-// 여기서 보는 것: ①섹션 묶기(낱개 units·capital·orders → system·account, 모르는 섹션 거부)와 합치기(부분 갱신)
+// 여기서 보는 것: ①섹션 묶기(낱개 units·capital·orders → system·account, 모르는 섹션 거부)와 합치기(부분 갱신), 장중·종가 검색 섹션 구분
 // ②상한(섹션 2MB·전체 4MB·깊이 24)과 위험한 키(__proto__) 제거 ③3인 합의 점수 정리·덮어쓰기·합의 평균
 // ④열쇠가 없으면 503, 틀리면 401, Bearer·X-Gems-Token·방 주인 열쇠가 모두 되는지
 // ⑤서버를 다시 띄워도 남는지, 저장 파일에 열쇠가 없는지 ⑥4MB를 넘는 본문을 거부하는지
@@ -42,6 +42,24 @@ test('섹션 묶기: 낱개 units·capital은 운용 현황(system)으로, order
   // 모르는 섹션은 오타로 보고 거부한다(조용히 버리지 않는다)
   assert.throws(() => g.push({ sections: { newz: {} } }), (e) => e.c === 400 && e.code === 'gems_section_unknown')
   assert.throws(() => g.push({}), (e) => e.c === 400 && e.code === 'gems_empty')
+})
+
+test('장중 검색(intraday_candidates)은 10번째 허용 섹션 — 종가 검색과 따로 담긴다', () => {
+  assert.equal(SECTIONS.length, 10)
+  assert.deepEqual(SECTIONS, ['system', 'intraday_candidates', 'closing_candidates', 'search_history', 'journal', 'performance', 'searchers', 'account', 'connections', 'news'])
+  const g = relay()
+  // 섹션 이름 그대로 보내는 모양과, 낱개 키로 보내는 모양 모두 받는다
+  const r = g.push({ intraday_candidates: { candidates: [{ symbol: '000660', name: 'SK하이닉스', score: 78, found_at: '2026-12-15T10:12:30+09:00' }] } })
+  assert.deepEqual(r.received, ['intraday_candidates'])
+  assert.ok(!r.missing.includes('intraday_candidates'))
+  const s = g.snapshot()
+  assert.equal(s.sections.intraday_candidates.candidates[0].symbol, '000660')   // 받은 본문은 그대로
+  // 종가 검색 섹션은 따로 남는다(한쪽을 올려도 다른 쪽을 지우지 않는다)
+  g.push({ sections: { closing_candidates: { candidates: [{ symbol: '005930', name: '삼성전자', score: 82 }] } } })
+  assert.equal(g.snapshot().sections.intraday_candidates.candidates[0].symbol, '000660')
+  assert.equal(g.snapshot().sections.closing_candidates.candidates[0].symbol, '005930')
+  // 모르는 이름(intraday 등)은 그대로 오타로 거부한다
+  assert.throws(() => g.push({ sections: { intraday: {} } }), (e) => e.c === 400 && e.code === 'gems_section_unknown')
 })
 
 test('상한: 섹션 2MB·전체 4MB·깊이 24, 위험한 키는 버린다', () => {
@@ -110,6 +128,7 @@ const SAMPLE = {
   source: { gems: 'GEMS', pc_time: '2026-12-15T02:10:45+09:00', mode: 'READ_ONLY' },
   sections: {
     system: { system: { live: false, emergency_stop: false }, units: [{ name: '1호 256', holdings: 0 }], capital: { buying_power: 1000000, cost: 0 } },
+    intraday_candidates: { candidates: [{ symbol: '000660', name: 'SK하이닉스', score: 78, found_at: '2026-12-15T10:12:30+09:00' }] },
     closing_candidates: { candidates: [{ symbol: '005930', name: '삼성전자', score: 82 }] },
     search_history: { rows: [{ at: '2026-12-14T15:40:00+09:00', searcher: '256', result: '후보 3' }] },
     journal: { entries: [] }, performance: { summary: { trades: 0 } },
@@ -154,6 +173,9 @@ test('섹션 하나만 읽기·목록, 부분 갱신은 다른 섹션을 지우�
   assert.equal(one.j.data.capital.buying_power, 1000000)
   const q = await call('snapshot?section=news', { token: TOKEN })
   assert.equal(q.j.section, 'news')
+  const intra = await call('snapshot/intraday_candidates', { token: TOKEN })
+  assert.equal(intra.s, 200); assert.equal(intra.j.section, 'intraday_candidates')
+  assert.equal(intra.j.data.candidates[0].name, 'SK하이닉스')
   assert.equal((await call('section/nope', { token: TOKEN })).s, 404)
   const list = await call('sections', { token: TOKEN })
   assert.deepEqual(list.j.sections, SECTIONS)
