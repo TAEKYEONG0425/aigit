@@ -1,0 +1,185 @@
+# GEMS 현황 중계 API (12-15)
+
+집 PC가 돌리는 **GEMS**의 현황을 오라클 서버(1GB)에 잠깐 담아 두고, **링콩 앱**과 **태콩**이 「보기만」 하게 하는 읽기 전용 중계입니다.
+판단·검색·주문은 집 PC가 하고, 중계는 **보관·전달만** 합니다. 폰에서 Tailscale을 켤 필요가 없고, 주문 권한이 서버 밖으로 나가지 않습니다.
+
+- 코드: `gems-relay.mjs`(보관·합치기·점수), `server.mjs`(`/api/gems/*` 길)
+- 저장: `~/.agenttalk/gems-snapshot.json` · `~/.agenttalk/gems-ai-scores.json` (0600)
+- 관련: [GEMS PC와 Android 앱 인수인계](https://github.com/TAEKYEONG0425/gems-quant/blob/main/docs/GEMS_PC_MOBILE_HANDOFF_KO.md)
+
+```
+집 PC(GEMS) ──POST /api/gems/snapshot──▶ 오라클(aigit) ◀──GET /api/gems/snapshot── 링콩 앱 · 태콩
+                     (열쇠)              보관만(4MB)                (열쇠 또는 방 주인)
+```
+
+---
+
+## 1. 켜기 (오라클 서버)
+
+열쇠 하나만 정하면 켜집니다. **열쇠가 없으면 중계는 통째로 꺼져 있고 `/api/gems/*`는 503**을 돌려줍니다(설정을 잊었다고 현황이 인터넷에 열리지 않게).
+
+```bash
+# 16자 이상 무작위 — 집 PC와 폰 앱에 같은 값을 넣습니다
+export GEMS_RELAY_TOKEN="$(openssl rand -hex 24)"
+```
+
+systemd로 돌린다면 유닛의 환경 파일에 넣습니다.
+
+```ini
+# /etc/systemd/system/agenttalk.service.d/gems.conf
+[Service]
+Environment=GEMS_RELAY_TOKEN=여기에_24바이트_16진수
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart agenttalk
+```
+
+- 열쇠를 바꾸면 서버와 집 PC·앱의 값을 모두 바꿉니다.
+- 켜져 있는지는 `GET /api/gems/sections`(열쇠 필요)로 확인합니다.
+
+## 2. 엔드포인트
+
+| 길 | 하는 일 | 누가 |
+|---|---|---|
+| `POST /api/gems/snapshot` | 현황 스냅샷을 올린다(섹션 단위 합치기) | 집 PC(열쇠) · 방 주인 |
+| `GET /api/gems/snapshot` | 전체 현황 + 섹션별 갱신 시각 + 합의 요약 | 링콩 앱 · 태콩(열쇠 또는 방 주인) |
+| `GET /api/gems/snapshot/<섹션>` | 섹션 하나만(`?section=<섹션>`도 같음) | 〃 |
+| `GET /api/gems/section/<섹션>` | 섹션 하나만 | 〃 |
+| `GET /api/gems/sections` | 섹션 목록과 「무엇이 언제 들어왔나」 요약(본문 없음) | 〃 |
+| `POST /api/gems/ai-scores` | 3인 합의 점수를 올린다(참가자별 한 표) | 태콩 · GPT · Gemini(열쇠) |
+| `GET /api/gems/ai-scores` | 점수와 합의를 읽는다(집 PC가 폴링) | 집 PC · 앱(열쇠) |
+
+**인증** — 둘 다 됩니다.
+
+```
+Authorization: Bearer <GEMS_RELAY_TOKEN>
+X-Gems-Token: <GEMS_RELAY_TOKEN>
+X-AgentTalk: <방 주인 열쇠>          # 기존 노르 인증(세션 쿠키도 같음)
+```
+
+읽기는 방 주인 인증도 받습니다(노르 화면·태콩이 그대로 쓰게). 쓰기도 방 주인은 됩니다.
+틀린 열쇠는 `401`, 열쇠 미설정 서버는 `503 { ok:false, code:'gems_off' }`, 없는 길은 `404`입니다.
+
+## 3. 스냅샷 보내기 (집 PC)
+
+두 모양을 모두 받습니다. **바뀐 섹션만** 보내면 나머지는 그대로 남습니다(섹션 안의 객체는 한 단계 합칩니다).
+
+```bash
+# ① 섹션을 나눠서
+curl -sS https://168-110-12-217.sslip.io/api/gems/snapshot \
+  -H "Authorization: Bearer $GEMS_RELAY_TOKEN" -H 'content-type: application/json' \
+  -d '{
+    "source": { "gems": "GEMS", "pc_time": "2026-12-15T02:10:45+09:00", "mode": "READ_ONLY" },
+    "sections": {
+      "system": { "system": { "live": false, "emergency_stop": false, "session": "장외" },
+                  "units": [ { "no": 1, "name": "256", "runner": "승인 확인", "holdings": 0, "filled_week": 0, "pending": 0, "last_decision": "판단 기록 없음" } ],
+                  "capital": { "buying_power": 1000000, "loss_limit": null, "cost": 0, "currency": "KRW" } },
+      "intraday_candidates": { "candidates": [ { "symbol": "000660", "name": "SK하이닉스", "score": 78, "found_at": "2026-12-15T10:12:30+09:00" } ] },
+      "closing_candidates": { "candidates": [ { "symbol": "005930", "name": "삼성전자", "score": 82 } ] }
+    }
+  }'
+
+# ② 낱개 키로 — units·capital은 system, orders·fills·positions는 account로 묶입니다
+curl -sS https://168-110-12-217.sslip.io/api/gems/snapshot \
+  -H "Authorization: Bearer $GEMS_RELAY_TOKEN" -H 'content-type: application/json' \
+  -d '{ "units": [ { "no": 1, "name": "256" } ], "capital": { "buying_power": 1000000 } }'
+```
+
+응답:
+
+```json
+{ "ok": true, "relayVersion": "gems-relay-1", "updatedAt": "2026-12-14T17:18:18.225Z",
+  "received": ["system", "intraday_candidates", "closing_candidates"], "ignored": [],
+  "bytes": 352, "missing": ["search_history", "journal", "performance", "searchers", "account", "connections", "news"] }
+```
+
+- `ignored`: 모르는 낱개 키(오타 확인용). `sections` 안에 모르는 이름을 넣으면 `400 gems_section_unknown`으로 거부합니다.
+- 보내는 주기: 화면이 살아 있으면 **10~30초에 한 번**, 바뀐 섹션만. 집 PC가 꺼지면 마지막 값이 그대로 남고 `updatedAt`이 늙습니다(앱이 「미수신」으로 표시).
+
+### 섹션과 PC 메뉴
+
+| 섹션 | PC 메뉴 | 담을 것(권장) |
+|---|---|---|
+| `system` | 운용 현황 | `system`(실거래·긴급정지·세션·운영 시간대·API 예상 비용), `units`(1~6호+공동·미분류: 매수 검색기·선택·공통 실행기·보유·누적 체결·미체결·최근 판단/차단 이유), `capital`(초기 운용 상태·매수 여력·손실한도·누적 비용) |
+| `intraday_candidates` | 장중 검색 | `candidates`: 장중 검색기가 잡은 종목·이름·점수·근거·발견 시각(`found_at`) — 종가 검색(`closing_candidates`)과 같은 모양, 3인 합의 점수는 `ai_scores`(아래) 참고 |
+| `closing_candidates` | 종가 검색 | `candidates`: 종목·이름·점수·근거, 3인 합의 점수는 `ai_scores`(아래) 참고 |
+| `search_history` | 검색 기록 | `rows`: 시각·검색기·조건·결과 수 |
+| `journal` | 매매일지 | `entries`: 날짜·종목·매수/매도·수량·가격·손익·메모 |
+| `performance` | 수익률 분석 | `summary`·`by_day`·`by_searcher` 등 집계 |
+| `searchers` | 검색기 관리 | `list`: 1~6호 검색기 이름·켜짐·마지막 실행·상태 |
+| `account` | 계좌·체결 | `account`(계좌 별칭·상태), `orders`, `fills`, `positions` |
+| `connections` | 연결 상태 | `brokers`·`sources`: 키움·NXT·뉴스 수집 등 연결 여부와 마지막 성공 |
+| `news` | 뉴스·공시 | `articles`: 시각·출처·제목·종목·링크 |
+
+값의 필드 이름은 **GEMS가 정한 그대로** 두세요. 중계는 이름을 바꾸지 않고, 앱은 없는 섹션·빈 값을 「미수신」으로 표시합니다.
+
+## 4. 3인 합의 점수 (GPT · Gemini · 태콩)
+
+참가자마다 **종목·날짜 하나에 한 표**입니다. 같은 참가자가 다시 올리면 덮어씁니다.
+
+```bash
+curl -sS https://168-110-12-217.sslip.io/api/gems/ai-scores \
+  -H "Authorization: Bearer $GEMS_RELAY_TOKEN" -H 'content-type: application/json' \
+  -d '{ "participant_id": "taekong", "model": "pickle",
+        "scores": [ { "symbol": "005930", "score": 90, "verdict": "매수",
+                      "confidence": 0.8, "basis": ["외인 순매수", "종가 강세"] } ] }'
+```
+
+- `participant_id`: `gpt` · `gemini` · `taekong` 처럼 짧은 이름(영문·한글 32자).
+- `scores`는 배열, `{ "005930": 74 }` 맵, 또는 한 건(`{ symbol, score }`) 모두 받습니다.
+- `date`를 안 보내면 **오늘(KST)** 로 잡습니다. 과거 날짜는 `"2026-12-14"`로 보냅니다.
+- `score`는 유한한 숫자(소수 둘째 자리), `confidence`는 0~1(80처럼 보내면 0.8로), `basis`는 문자열 또는 짧은 문자열 배열.
+
+집 PC는 폴링으로 가져갑니다.
+
+```bash
+curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17:00:00Z&symbol=005930" \
+  -H "Authorization: Bearer $GEMS_RELAY_TOKEN"
+```
+
+```json
+{ "ok": true, "count": 3,
+  "entries": [ { "participant_id": "taekong", "symbol": "005930", "date": "2026-12-15", "score": 90,
+                 "verdict": "매수", "confidence": 0.8, "basis": ["외인 순매수"], "at": "...", "receivedAt": "..." } ],
+  "consensus": [ { "symbol": "005930", "date": "2026-12-15", "count": 3, "avg": 82, "min": 74, "max": 90,
+                   "members": [ { "participant_id": "gemini", "score": 74, "verdict": null, "confidence": null, "at": "..." } ] } ] }
+```
+
+- 필터: `participant_id` · `symbol` · `date` · `since`(ISO 또는 ms) · `limit`(기본 200, 최대 500) · `latest=1`(참가자·종목별 최신 한 줄)
+- `consensus=0`으로 합의 계산을 끌 수 있습니다.
+- `GET /api/gems/snapshot`의 `ai_scores`에도 합의(최대 50건)가 함께 실려 앱이 한 번에 그립니다.
+
+## 5. 상한과 안전
+
+| 항목 | 값 | 이유 |
+|---|---|---|
+| 스냅샷 전체 | 4MB | 오라클 1GB에서 메모리·디스크 보호 |
+| 섹션 하나 | 2MB | 한 섹션이 나머지를 밀어내지 않게 |
+| AI 점수 본문 | 256KB, 보관 2,000건 | 오래된 것부터 버림 |
+| 중첩 깊이 | 24단계 | 순환·과도한 중첩 거부 |
+
+- 상한을 넘으면 `413`(`gems_too_large`·`gems_section_too_large`·`gems_too_deep`)이고 **그전 값은 그대로** 둡니다.
+- `__proto__`·`constructor`·`prototype` 키는 버립니다.
+- 저장 파일은 `0600`, 임시 파일에 쓴 뒤 rename(중간에 꺼져도 반쪽 파일이 남지 않게). **열쇠는 파일에 쓰지 않습니다.**
+- 중계는 HTTPS 뒤에 두고, 48610 포트를 밖으로 열지 마세요([공개 주소로 열기](../README.ko.md#공개-주소로-열기-tailscale-없이)).
+- **올리지 말 것**: 계좌번호·API 키·토큰·주민번호·비밀번호. 중계는 그것을 걸러 내지 않습니다. 계좌는 `"****1234"` 같은 별칭으로.
+- CORS 헤더는 보내지 않습니다(링콩 앱·집 PC는 네이티브 HTTP). 브라우저 페이지에서 부르려면 같은 출처 프록시가 필요합니다.
+- 중계는 **읽기 전용**입니다. 주문·긴급정지 같은 조작 길은 없습니다(그런 길을 만들지 않는 것이 이 설계의 약속입니다).
+
+## 6. 링콩 앱 쪽
+
+1. 설정에서 **오라클 주소**(기본 `https://168-110-12-217.sslip.io`)와 **중계 열쇠**(`GEMS_RELAY_TOKEN`)를 받습니다.
+2. `GET /api/gems/snapshot`을 15~30초에 한 번 부릅니다. `ETag`·스트리밍은 없으니 화면이 꺼져 있으면 부르지 않습니다.
+3. `meta.missing`에 있는 섹션과 `updatedAt`이 오래된 섹션은 **「아직 안 들어옴 · 마지막 수신 …」**으로 표시합니다(0이나 빈 표로 지어내지 않기).
+4. `source.mode`가 `READ_ONLY`인지 확인하고, 조작 버튼은 두지 않습니다.
+
+## 7. 문제 해결
+
+| 증상 | 원인·확인 |
+|---|---|
+| `503 gems_off` | 서버에 `GEMS_RELAY_TOKEN`이 없음 → 넣고 재시작 |
+| `401` | 집 PC·앱의 열쇠가 서버와 다름(공백·줄바꿈 포함) |
+| `403 허용되지 않은 주소` | `config.json`의 `hosts`에 그 호스트가 없음 |
+| `413` | 4MB·2MB 상한 → 섹션을 줄이거나 나눠 보내기 |
+| `updatedAt`이 안 움직임 | 집 PC가 꺼졌거나 POST가 실패(집 PC 로그 확인) |
