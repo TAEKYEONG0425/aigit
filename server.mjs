@@ -19,7 +19,7 @@ import { ownerAuth, cookieOf as ownerCookie } from './owner-login.mjs'
 import { authRoutes } from './owner-auth-web.mjs'
 import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
 import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10): 숫자만 저장·노출한다
-import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
+import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION, RELAY_FEATURES as GEMS_FEATURES } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -473,7 +473,10 @@ http.createServer(async (q, s) => {
       if (act === 'section' && q.method === 'GET') return send(GEMS.section(decodeURIComponent(seg[3] || '')))
       if (act === 'ai-scores' && q.method === 'POST') return send(GEMS.pushScores(await readBodyLimited(q, GEMS.limits.maxScores)))
       if (act === 'ai-scores' && q.method === 'GET') return send(GEMS.getScores(qs))
-      if (act === 'sections' && q.method === 'GET') return send({ ok: true, relayVersion: GEMS_RELAY_VERSION, sections: GEMS_SECTIONS, snapshot: GEMS.status() })
+      // 날짜별 검색 이력(12-16): 링콩 v4.8.1이 집 PC 사설 게이트웨이(/api/v1/swing/scan-*)와 같은 모양으로 읽는다
+      if (act === 'scan-days' && q.method === 'GET') return send(GEMS.scanDays())
+      if (act === 'scan-log' && q.method === 'GET') return send(GEMS.scanLog(decodeURIComponent(seg[3] || ''), decodeURIComponent(seg[4] || ''), qs))
+      if (act === 'sections' && q.method === 'GET') return send({ ok: true, relayVersion: GEMS_RELAY_VERSION, sections: GEMS_SECTIONS, features: GEMS_FEATURES, snapshot: GEMS.status() })
       throw bad('없는 동작', 404)
     }
     let body = {}

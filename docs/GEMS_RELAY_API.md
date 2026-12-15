@@ -4,7 +4,7 @@
 판단·검색·주문은 집 PC가 하고, 중계는 **보관·전달만** 합니다. 폰에서 Tailscale을 켤 필요가 없고, 주문 권한이 서버 밖으로 나가지 않습니다.
 
 - 코드: `gems-relay.mjs`(보관·합치기·점수), `server.mjs`(`/api/gems/*` 길)
-- 저장: `~/.agenttalk/gems-snapshot.json` · `~/.agenttalk/gems-ai-scores.json` (0600)
+- 저장: `~/.agenttalk/gems-snapshot.json` · `gems-ai-scores.json` · `gems-scan-days.json`(날짜별 검색 이력) (0600)
 - 관련: [GEMS PC와 Android 앱 인수인계](https://github.com/TAEKYEONG0425/gems-quant/blob/main/docs/GEMS_PC_MOBILE_HANDOFF_KO.md)
 
 ```
@@ -49,6 +49,9 @@ sudo systemctl daemon-reload && sudo systemctl restart agenttalk
 | `GET /api/gems/sections` | 섹션 목록과 「무엇이 언제 들어왔나」 요약(본문 없음) | 〃 |
 | `POST /api/gems/ai-scores` | 3인 합의 점수를 올린다(참가자별 한 표) | 태콩 · GPT · Gemini(열쇠) |
 | `GET /api/gems/ai-scores` | 점수와 합의를 읽는다(집 PC가 폴링) | 집 PC · 앱(열쇠) |
+| `GET /api/gems/scan-days` | 보관한 거래일 목록(최신 날짜부터, 최근 10일) | 링콩 앱(열쇠 또는 방 주인) |
+| `GET /api/gems/scan-log/<날짜>` | 그날 이력의 요약(묶음별 행 수·대조 상태·자료 확인 필요) | 〃 |
+| `GET /api/gems/scan-log/<날짜>/<묶음>` | 그날 묶음 하나를 `offset`·`limit`로 나눠 읽는다 | 〃 |
 
 **인증** — 둘 다 됩니다.
 
@@ -61,9 +64,11 @@ X-AgentTalk: <방 주인 열쇠>          # 기존 노르 인증(세션 쿠키�
 읽기는 방 주인 인증도 받습니다(노르 화면·태콩이 그대로 쓰게). 쓰기도 방 주인은 됩니다.
 틀린 열쇠는 `401`, 열쇠 미설정 서버는 `503 { ok:false, code:'gems_off' }`, 없는 길은 `404`입니다.
 
+`relayVersion`은 `gems-relay-1` 그대로이고, 새 기능은 `GET /api/gems/sections`·`GET /api/gems/snapshot`의 `meta.features`로 확인합니다(`searchers.closing_scan`·`search_history.session`·`system.system.live_scan`·`system.system.funnel`·`zlib+base64`·`scan-days`·`scan-log`).
+
 ## 3. 스냅샷 보내기 (집 PC)
 
-두 모양을 모두 받습니다. **바뀐 섹션만** 보내면 나머지는 그대로 남습니다(섹션 안의 객체는 한 단계 합칩니다).
+두 모양을 모두 받습니다. **바뀐 섹션만** 보내면 나머지는 그대로 남습니다(섹션 안의 객체는 한 단계 합칩니다. `system.system`의 `live_scan`·`funnel`은 그 안에서 한 단계 더 합칩니다).
 
 ```bash
 # ① 섹션을 나눠서
@@ -150,6 +155,91 @@ curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17
 - `consensus=0`으로 합의 계산을 끌 수 있습니다.
 - `GET /api/gems/snapshot`의 `ai_scores`에도 합의(최대 50건)가 함께 실려 앱이 한 번에 그립니다.
 
+## 4-1. 새 블록 4개와 압축 (12-15)
+
+집 PC(GEMS)가 종가 · 장중 검색을 더 자세히 중계할 때 쓰는 블록입니다. **섹션을 늘리지 않고** 기존 10섹션 안쪽에 담깁니다. 집 PC 규격은 [gems-quant `docs/GEMS_SEARCH_LOG_KO.md`](https://github.com/TAEKYEONG0425/gems-quant/blob/main/docs/GEMS_SEARCH_LOG_KO.md)와 같습니다.
+
+| 위치 | 담긴 것 |
+|---|---|
+| `searchers.closing_scan` | `day` · `names` · `close` · `scanned` · `failed` · `coverage` · `overlap` · `shortlist` |
+| `search_history.session` | `day` · `names` · `hits` · `news` · `reviews` · `excluded` |
+| `system.system.live_scan` | `day` · `rows` · `ttl` · `authority` |
+| `system.system.funnel` | `closing_day` · `matched` · `overlap` · `daily_hits` · `recent` · `errors` · `dispatched` · `analysis_limit` · `status` · `updated` · `rejected` |
+
+- `intraday_candidates.candidates` · `closing_candidates.candidates`는 **유효 후보만** 담습니다. 검색 전체 결과는 `searchers.closing_scan`(종가)과 `search_history.session`(장중 누적)에 따로 담기고, 후보 목록과 섞이지 않습니다(섞여 오면 `warnings`의 `gems_candidates_mixed`로 알립니다).
+- `system.system`은 한 단계 더 합칩니다. `live_scan`만 올려도 `funnel`·`emergency_stop`이 남고, `funnel` 한 칸만 올려도 나머지 칸과 모르는 하위 필드가 남습니다.
+
+### 압축: `zlib+base64`
+
+큰 목록은 객체 대신 압축해서 올립니다. 서버가 **Base64 디코드 → zlib 해제 → `bytes` 길이 대조 → UTF-8 JSON 파싱**까지 하고 **푼 값만** 보관합니다. 집 PC·앱은 압축을 몰라도 됩니다(`GET` 응답에는 늘 풀린 모양이 실립니다).
+
+```json
+{ "encoding": "zlib+base64", "bytes": 41234, "data": "eJyt…" }
+```
+
+- 순서: `data`는 **Base64로 먼저** 벗기고 그 결과를 zlib로 풉니다(집 PC `search_history.pack`).
+- `bytes`는 **푼 뒤의 길이**입니다. 다르면 받지 않습니다(`gems_block_size_mismatch`).
+- 실패는 **그 블록만** 「자료 확인 필요」로 표시합니다. 다른 섹션·그전 값은 그대로 두고, 저장한 스냅샷에도 압축 원문(base64)은 남기지 않습니다.
+
+```json
+{ "encoding": "zlib+base64", "bytes": 41234, "data": null,
+  "needs_check": true, "code": "gems_block_size_mismatch", "error": "bytes(41234)와 푼 크기(40001)가 다릅니다" }
+```
+
+| 코드 | 뜻 |
+|---|---|
+| `gems_block_encoding_unknown` | `encoding`이 `zlib+base64`가 아님 |
+| `gems_block_base64` | `data`가 올바른 Base64가 아님 |
+| `gems_block_inflate` | zlib 해제 실패(압축이 아님·손상) |
+| `gems_block_size_mismatch` | `bytes`와 푼 크기가 다름(자료가 잘렸거나 틀림) |
+| `gems_block_json` | 푼 자료가 JSON이 아님 |
+| `gems_block_too_large` | 푼 크기가 섹션 상한(2MB)을 넘음 |
+| `gems_block_too_deep` | 푼 자료가 24단계보다 깊음 |
+| `gems_block_empty` · `gems_block_size` | `data`가 비었거나 `bytes`가 올바른 정수가 아님 |
+
+값을 바꾸지 않고 **알리기만 하는** 경고도 있습니다(`GET` 응답 `meta.warnings`, `POST` 응답 `warnings`): `gems_block_keys_missing`(빠진 칸) · `gems_block_day_invalid`(거래일이 `YYYY-MM-DD`가 아님) · `gems_block_overlap`(overlap이 숫자 5개 배열이 아님) · `gems_block_close_row` · `gems_block_hits_row` · `gems_block_live_row`(행 칸 수) · `gems_block_ttl` · `gems_block_authority`(읽기 전용 `NONE`이 아님) · `gems_candidates_mixed`.
+
+## 4-2. 날짜별 검색 이력 (조회 전용)
+
+`POST`로 받은 블록에서 **거래일별로** 한 벌씩 보관합니다. 집 PC가 꺼져도 폰에서 지난 거래일을 다시 볼 수 있게 하는 것이 목적이고, **주문·취소·검토 제출로 이어지는 길은 없습니다**(`authority: "NONE"`).
+
+- 보관: 최근 **10일**(`MAX_SCAN_DAYS`), 합계 **12MB**까지. 넘으면 오래된 날짜부터 버립니다.
+- 파일: `~/.agenttalk/gems-scan-days.json`(0600, 임시 파일 → rename). 압축 원문·열쇠는 저장하지 않습니다.
+- 날짜는 **거래일**입니다. `searchers.closing_scan`은 그날 종가 스캔, `search_history.session`·`live_scan`은 오늘(수신일)이라 서로 다른 날짜에 담길 수 있습니다(거래일과 수신일이 다를 수 있음).
+
+### `GET /api/gems/scan-days`
+
+```json
+{ "ok": true, "relayVersion": "gems-relay-1", "authority": "NONE",
+  "days": ["2026-12-15", "2026-12-12"], "updatedAt": "2026-12-15T06:36:02.113Z",
+  "meta": { "2026-12-12": { "day": "2026-12-12", "updatedAt": "…",
+              "groups": { "current": 0, "hits": 0, "close": 542, "news": 0, "reviews": 0, "shortlist": 3 },
+              "names": 542, "scanned": 542, "failed": 0, "coverage": 542,
+              "overlap": [1162, 147, 99, 1, 0], "authority": "NONE", "status": "종가 대조 완료", "checks": [] } } }
+```
+
+### `GET /api/gems/scan-log/<날짜>` — 요약
+
+위 `meta` 한 날짜의 내용에 `checks`(자료 확인 필요 목록)·`funnel`을 더해 줍니다. 모르는 날짜는 `404 gems_day_unknown`, `YYYY-MM-DD`가 아닌 날짜는 `400 gems_day_invalid`입니다.
+
+### `GET /api/gems/scan-log/<날짜>/<묶음>?offset=0&limit=100`
+
+묶음은 `current`(지금 포착) · `hits`(장중 누적) · `close`(종가 스캔) · `news`(6호 단독 뉴스) · `reviews`(개별 의견) · `shortlist`(종가 순위)입니다. `limit` 기본 100·최대 250, 모르는 묶음은 `404 gems_group_unknown`.
+
+```json
+{ "ok": true, "relayVersion": "gems-relay-1", "day": "2026-12-12", "group": "close", "authority": "NONE",
+  "total": 542, "offset": 0, "limit": 1,
+  "items": [[ "005930", 70000, 1000, 123456789, 3, "2026-12-12T15:30:00+09:00", "종가 순위 통과" ]],
+  "names": { "005930": "삼성전자" }, "excluded": {},
+  "overlap": [1162, 147, 99, 1, 0], "coverage": 542, "failed": 0,
+  "updatedAt": "2026-12-15T06:36:02.113Z", "check": null }
+```
+
+- `names`·`excluded`는 **이 쪽(items)에 실린 종목만** 추립니다(행 배열은 `[0]`, 객체는 `symbol`·`code`).
+- `check`는 그 묶음의 원본 블록이 「자료 확인 필요」인지이고(없으면 `null`), 행을 지어내지 않습니다.
+- 모양은 집 PC 사설 게이트웨이(`GET /api/v1/swing/scan-days`, `GET /api/v1/swing/scan-log/<날짜>/<묶음>`, `mobile_gateway/swing_app.py`)와 같습니다. **PC 인증값을 서버에서 요구하지 않습니다**(오라클은 집 PC가 올린 것만 보관).
+- 같은 자료를 `GET /api/gems/snapshot`(현재 값)으로도 그대로 볼 수 있습니다.
+
 ## 5. 상한과 안전
 
 | 항목 | 값 | 이유 |
@@ -158,6 +248,8 @@ curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17
 | 섹션 하나 | 2MB | 한 섹션이 나머지를 밀어내지 않게 |
 | AI 점수 본문 | 256KB, 보관 2,000건 | 오래된 것부터 버림 |
 | 중첩 깊이 | 24단계 | 순환·과도한 중첩 거부 |
+| 압축 블록(zlib+base64) | 푼 크기 섹션 상한(2MB), zlib이 먼저 끊음 | 압축 폭탄이 메모리를 밀어내지 않게 |
+| 날짜별 검색 이력 | 10일 · 12MB | 오라클 1GB의 디스크·메모리 보호 |
 
 - 상한을 넘으면 `413`(`gems_too_large`·`gems_section_too_large`·`gems_too_deep`)이고 **그전 값은 그대로** 둡니다.
 - `__proto__`·`constructor`·`prototype` 키는 버립니다.
@@ -173,6 +265,8 @@ curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17
 2. `GET /api/gems/snapshot`을 15~30초에 한 번 부릅니다. `ETag`·스트리밍은 없으니 화면이 꺼져 있으면 부르지 않습니다.
 3. `meta.missing`에 있는 섹션과 `updatedAt`이 오래된 섹션은 **「아직 안 들어옴 · 마지막 수신 …」**으로 표시합니다(0이나 빈 표로 지어내지 않기).
 4. `source.mode`가 `READ_ONLY`인지 확인하고, 조작 버튼은 두지 않습니다.
+5. 새 블록(`searchers.closing_scan`·`search_history.session`·`system.system.live_scan`·`system.system.funnel`)은 `meta.features`에 있는지 보고 그리고, `needs_check`인 블록은 **「자료 확인 필요」**로 표시합니다(`meta.warnings`에 이유가 있습니다).
+6. 날짜별 이력은 `GET /api/gems/scan-days` → `GET /api/gems/scan-log/<날짜>/<묶음>`로 읽고, `authority`가 `"NONE"`인지 확인합니다. 과거 기록은 항상 조회 전용입니다.
 
 ## 7. 문제 해결
 
@@ -183,3 +277,6 @@ curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17
 | `403 허용되지 않은 주소` | `config.json`의 `hosts`에 그 호스트가 없음 |
 | `413` | 4MB·2MB 상한 → 섹션을 줄이거나 나눠 보내기 |
 | `updatedAt`이 안 움직임 | 집 PC가 꺼졌거나 POST가 실패(집 PC 로그 확인) |
+| 블록에 `needs_check: true` | 압축을 풀지 못함 → `code`·`error` 확인(`gems_block_*`), 집 PC가 올린 `data`·`bytes`를 다시 보기 |
+| `404 gems_day_unknown` | 그 날짜를 아직 안 받았거나 10일이 지나 버림 → `GET /api/gems/scan-days`로 보관한 날짜 확인 |
+| `404 gems_group_unknown` | 묶음 이름은 `current`·`hits`·`close`·`news`·`reviews`·`shortlist`만 |

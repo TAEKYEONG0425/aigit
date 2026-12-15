@@ -6,8 +6,9 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
+import zlib from 'node:zlib'
 import { spawn } from 'node:child_process'
-import { createGemsRelay, SECTIONS, kstDate } from '../gems-relay.mjs'
+import { createGemsRelay, SECTIONS, kstDate, MAX_SCAN_DAYS, SCAN_GROUPS, blockWarnings } from '../gems-relay.mjs'
 
 const D = path.resolve(import.meta.dirname, '..'), NODE = process.execPath, PORT = 48985, B = `http://127.0.0.1:${PORT}`
 const nap = (ms) => new Promise((k) => setTimeout(k, ms))
@@ -105,6 +106,133 @@ test('3인 합의 점수: 참가자별 한 표(다시 올리면 덮어씀), 합�
   const r = g.pushScores({ participant_id: 'gpt', date: '2026-12-14', scores: [{ symbol: '000660', score: '71.239', confidence: 0.5 }] })
   const e = g.getScores({ symbol: '000660' }).entries[0]
   assert.equal(e.score, 71.24); assert.equal(e.date, '2026-12-14'); assert.equal(r.date, '2026-12-14')
+})
+
+// ── ⓪ 압축 블록(zlib+base64)과 새 블록·날짜별 이력(12-16) ──
+const pack = (v) => { const raw = Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)); return { encoding: 'zlib+base64', bytes: raw.length, data: zlib.deflateSync(raw).toString('base64') } }
+const CLOSE = { version: 1, day: '2026-12-12', names: { '005930': '삼성전자', '000660': 'SK하이닉스' }, close: [['005930', 70000, 1000, 123456789, 3, '2026-12-12T15:30:00+09:00', '종가 순위 통과'], ['000660', 180000, 500, 4242, 1, '2026-12-12T15:30:00+09:00', '대조 대기']], scanned: 2, failed: 0, coverage: 2, overlap: [3, 1, 0, 0, 0], shortlist: [{ code: '005930', price: 70000 }], authority: 'NONE' }
+const SESSION = { version: 1, day: '2026-12-15', names: { '005930': '삼성전자', '000660': 'SK하이닉스' }, hits: [['005930', 'KRX', '09:01:02', '10:02:03', 70000, 71000, 987654321, 3, 2, 3], ['000660', 'NXT', '09:03:04', '09:40:00', 180000, 181000, 12345, 1, 1, 1]], news: [['005930', '2026-12-15T08:10:00+09:00', '삼성전자 공시', '접수']], reviews: [{ symbol: '005930', day: '2026-12-15', models: { GPT: { score: 80, reason: '외인' } }, phase: 'intraday' }], excluded: { '000660': '단독 뉴스 없음' }, authority: 'NONE' }
+const LIVE = { day: '2026-12-15', rows: [['005930', 'KRX', '10:11:12', 70500, 3456789, 3, '2026-12-15T10:11:13+09:00']], ttl: 90, authority: 'NONE' }
+const FUNNEL = { closing_day: '2026-12-12', matched: 2, overlap: [3, 1, 0, 0, 0], daily_hits: 2, recent: 1, errors: 0, dispatched: 1, analysis_limit: 40, status: '종가 대조 완료', updated: '2026-12-15T15:35:00+09:00', rejected: { '000660': '가격 대조 실패' } }
+
+test('압축 블록(zlib+base64): 서버가 Base64→zlib→bytes 검증→JSON 파싱까지 풀어서 보관한다', () => {
+  const g = relay()
+  const r = g.push({ sections: { searchers: { list: [{ no: 6, name: '6호 뉴스' }], closing_scan: pack(CLOSE) } } })
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.blocks, [{ block: 'searchers.closing_scan', packed: true, ok: true, bytes: Buffer.byteLength(JSON.stringify(CLOSE)), section: 'searchers' }])
+  assert.deepEqual(r.warnings, [])
+  const searchers = g.snapshot().sections.searchers
+  assert.deepEqual(searchers.closing_scan, CLOSE)   // 푼 값은 이름·숫자를 바꾸지 않는다
+  assert.equal(searchers.list[0].name, '6호 뉴스')   // 같은 섹션의 다른 칸은 남는다
+  assert.equal(searchers.closing_scan.encoding, undefined)   // base64를 화면까지 들고 가지 않는다
+  // 압축하지 않고 그대로 올린 블록도 같은 자리에 그대로 담긴다
+  g.push({ sections: { search_history: { session: SESSION } } })
+  assert.deepEqual(g.snapshot().sections.search_history.session, SESSION)
+  assert.deepEqual(g.snapshot().meta.warnings, [])
+})
+
+test('풀지 못한 압축 블록은 그 블록만 「자료 확인 필요」로 두고 다른 섹션·그전 값은 그대로 둔다', () => {
+  const g = relay()
+  g.push({ sections: { searchers: { list: [{ no: 1 }] }, search_history: { rows: [{ at: '2026-12-14T15:40:00+09:00' }] } } })
+  const cases = [
+    ['bytes 불일치', { ...pack({ day: '2026-12-14' }), bytes: 999 }, 'gems_block_size_mismatch'],
+    ['Base64 아님', { encoding: 'zlib+base64', bytes: 10, data: 'not base64!!' }, 'gems_block_base64'],
+    ['zlib 아님', { encoding: 'zlib+base64', bytes: 5, data: Buffer.from('hello').toString('base64') }, 'gems_block_inflate'],
+    ['JSON 아님', pack('not json'), 'gems_block_json'],
+    ['모르는 형식', { encoding: 'gzip+base64', bytes: 4, data: 'AAAA' }, 'gems_block_encoding_unknown'],
+    ['푼 크기 상한 초과', { encoding: 'zlib+base64', bytes: 5 * 1024 * 1024, data: 'AAAA' }, 'gems_block_too_large'],
+    ['data 없음', { encoding: 'zlib+base64', bytes: 4, data: '' }, 'gems_block_empty'],
+  ]
+  for (const [label, block, code] of cases) {
+    const r = g.push({ sections: { search_history: { session: block } } })
+    assert.equal(r.blocks[0].ok, false, label)
+    assert.equal(r.blocks[0].code, code, label)
+    const session = g.snapshot().sections.search_history.session
+    assert.equal(session.needs_check, true, label)
+    assert.equal(session.data, null, label)          // base64를 그대로 두지 않는다(메모리·디스크 보호)
+    assert.equal(session.code, code, label)
+    assert.equal(g.snapshot().sections.searchers.list[0].no, 1, label)   // 다른 섹션은 그대로
+    assert.equal(g.snapshot().sections.search_history.rows[0].at, '2026-12-14T15:40:00+09:00', label)
+  }
+  // 푼 자료가 너무 깊으면 받지 않는다
+  let deep = {}
+  for (let i = 0; i < 40; i++) deep = { a: deep }
+  assert.equal(g.push({ sections: { search_history: { session: pack(deep) } } }).blocks[0].code, 'gems_block_too_deep')
+  // 푼 자료에 __proto__가 있어도 오염되지 않는다
+  g.push({ sections: { search_history: { session: pack(JSON.parse('{"__proto__":{"polluted":1},"day":"2026-12-14"}')) } } })
+  assert.equal({}.polluted, undefined)
+  assert.equal(g.snapshot().sections.search_history.session.day, '2026-12-14')
+  // 압축이 풀렸는지는 스냅샷 meta.warnings로도 드러난다(앱이 「자료 확인 필요」를 그린다)
+  g.push({ sections: { searchers: { closing_scan: { encoding: 'zlib+base64', bytes: 10, data: 'nope!!' } } } })
+  assert.ok(g.snapshot().meta.warnings.some((w) => w.block === 'searchers.closing_scan' && w.code === 'gems_block_base64'))
+})
+
+test('새 블록 4개: live_scan·funnel이 서로를 지우지 않고, 알 수 없는 하위 필드도 남는다', () => {
+  const g = relay()
+  g.push({ system: { system: { live: false, emergency_stop: false, session: '장외', funnel: { ...FUNNEL, unknown_sub: { keep: 1 } } }, units: [{ no: 1 }], capital: { buying_power: 1000000 } } })
+  // live_scan만 올려도 funnel·emergency_stop은 남는다(한 단계 더 합치기)
+  g.push({ system: { system: { live_scan: LIVE } } })
+  let sys = g.snapshot().sections.system
+  assert.deepEqual(sys.system.live_scan, LIVE)
+  assert.equal(sys.system.funnel.status, '종가 대조 완료')
+  assert.equal(sys.system.funnel.analysis_limit, 40)
+  assert.equal(sys.system.emergency_stop, false)
+  assert.equal(sys.units[0].no, 1)
+  assert.equal(sys.capital.buying_power, 1000000)
+  // funnel 한 칸만 다시 올려도 live_scan·모르는 하위 필드는 남는다
+  g.push({ system: { system: { funnel: { closing_day: '2026-12-12', matched: 3 } } } })
+  sys = g.snapshot().sections.system
+  assert.equal(sys.system.funnel.matched, 3)
+  assert.equal(sys.system.funnel.unknown_sub.keep, 1)
+  assert.equal(sys.system.live_scan.ttl, 90)
+  // 모양이 어긋나면 값을 바꾸지 않고 알리기만 한다
+  g.push({ system: { system: { live_scan: { ...LIVE, ttl: '오분', authority: 'ORDER' } } } })
+  const codes = blockWarnings({ system: { data: g.snapshot().sections.system } }).map((w) => w.code)
+  assert.ok(codes.includes('gems_block_ttl'))
+  assert.ok(codes.includes('gems_block_authority'))   // 읽기 전용이 아닌 authority는 드러낸다
+  assert.equal(g.snapshot().sections.system.system.live_scan.ttl, '오분')   // 값은 그대로 둔다
+  // 후보 목록에 검색 전체 행이 섞이면 알린다
+  g.push({ closing_candidates: { candidates: [{ symbol: '005930', name: '삼성전자', score: 82 }, ['000660', 180000]] } })
+  assert.ok(blockWarnings({ closing_candidates: { data: g.snapshot().sections.closing_candidates } }).some((w) => w.code === 'gems_candidates_mixed'))
+  // 후보 목록은 검색 전체(close·hits)와 섞이지 않는다
+  assert.equal(g.snapshot().sections.closing_candidates.candidates.length, 2)
+})
+
+test('날짜별 검색 이력: 날짜마다 한 벌 보관하고 오래된 날짜부터 버린다', () => {
+  const g = relay()
+  const days = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-15']
+  for (const d of days) g.push({ sections: { searchers: { closing_scan: { ...CLOSE, day: d } } } })
+  const list = g.scanDays()
+  assert.equal(list.days.length, MAX_SCAN_DAYS)          // 10일까지만
+  assert.equal(list.days[0], '2026-12-15')
+  assert.ok(!list.days.includes('2026-12-01'))            // 가장 오래된 날짜부터 버린다
+  assert.equal(list.authority, 'NONE')
+  assert.equal(list.meta['2026-12-12'].groups.close, 2)
+  // 장중 누적(session)은 그날(오늘)로 따로 담긴다 — 종가 스캔 날짜와 달라도 섞지 않는다
+  g.push({ search_history: { session: SESSION } })
+  assert.equal(g.scanLog('2026-12-15').groups.hits, 2)
+  assert.equal(g.scanLog('2026-12-15').groups.close, 2)
+  assert.equal(g.scanLog('2026-12-12').groups.hits, 0)   // 12-12에는 12-15의 장중 누적이 섞이지 않는다
+  // 사설 게이트웨이와 같은 묶음 이름·같은 모양으로 나눠 준다
+  assert.deepEqual(SCAN_GROUPS, ['current', 'hits', 'close', 'news', 'reviews', 'shortlist'])
+  const close = g.scanLog('2026-12-12', 'close', { offset: 0, limit: 1 })
+  assert.equal(close.total, 2); assert.equal(close.offset, 0); assert.equal(close.limit, 1)
+  assert.deepEqual(close.items, [CLOSE.close[0]])
+  assert.deepEqual(close.names, { '005930': '삼성전자' })   // 이 쪽에 실린 종목만
+  assert.equal(close.overlap[0], 3); assert.equal(close.coverage, 2); assert.equal(close.failed, 0)
+  const hits = g.scanLog('2026-12-15', 'hits', { offset: 1, limit: 5 })
+  assert.equal(hits.total, 2); assert.deepEqual(hits.items, [SESSION.hits[1]])
+  assert.deepEqual(hits.excluded, { '000660': '단독 뉴스 없음' })
+  assert.equal(hits.names['000660'], 'SK하이닉스')
+  // limit은 250을 넘지 않는다
+  assert.equal(g.scanLog('2026-12-15', 'hits', { limit: 999 }).limit, 250)
+  // 없는 날짜·모르는 묶음·잘못된 날짜
+  assert.throws(() => g.scanLog('1999-01-01', 'close'), (e) => e.c === 404 && e.code === 'gems_day_unknown')
+  assert.throws(() => g.scanLog('2026-12-15', 'nope'), (e) => e.c === 404 && e.code === 'gems_group_unknown')
+  assert.throws(() => g.scanLog('2026-13-01', 'close'), (e) => e.c === 400 && e.code === 'gems_day_invalid')
+  // 풀지 못한 블록은 그날의 check로 드러나고, 엉뚱한 행을 지어내지 않는다
+  g.push({ searchers: { closing_scan: { encoding: 'zlib+base64', bytes: 4, data: '!!' } } })
+  assert.equal(g.scanLog('2026-12-12', 'close').items.length, 2)
 })
 
 // ── ③ 서버 통합 ──
@@ -230,4 +358,73 @@ test('열쇠를 설정하지 않은 서버는 중계 전체가 꺼진다(503)', 
   assert.equal((await call('snapshot', { method: 'POST', token: TOKEN, body: SAMPLE })).s, 503)
   assert.equal((await call('ai-scores', { token: TOKEN })).s, 503)
   await stop(); await up()   // 뒤 테스트를 위해 원래대로
+})
+
+test('HTTP: 압축 블록을 올리고 scan-days·scan-log로 날짜별로 다시 읽는다(링콩 v4.8.1 계약)', async () => {
+  const post = await call('snapshot', {
+    method: 'POST', token: TOKEN, body: {
+      source: { gems: 'GEMS', pc_time: '2026-12-15T15:36:00+09:00' },
+      sections: {
+        searchers: { list: [{ no: 6, name: '6호 뉴스' }], closing_scan: pack(CLOSE) },
+        search_history: { rows: [{ at: '2026-12-14T15:40:00+09:00', searcher: '256' }], session: pack(SESSION) },
+        system: { system: { live_scan: LIVE, funnel: FUNNEL } },
+      },
+    },
+  })
+  assert.equal(post.s, 200)
+  assert.deepEqual(post.j.blocks.map((b) => `${b.block}:${b.ok}`).sort(), ['search_history.session:true', 'searchers.closing_scan:true'])
+  assert.deepEqual(post.j.scan_days, ['2026-12-15', '2026-12-12'])
+  assert.deepEqual(post.j.warnings, [])
+  assert.ok(!post.text.includes('base64'))   // 압축 원문을 되돌려 주지 않는다
+  // 날짜 목록: 최신 날짜부터, 집 PC 사설 게이트웨이와 같은 이름
+  const days = await call('scan-days', { token: TOKEN })
+  assert.equal(days.s, 200)
+  assert.deepEqual(days.j.days, ['2026-12-15', '2026-12-12'])
+  assert.equal(days.j.authority, 'NONE')
+  assert.equal(days.j.meta['2026-12-12'].status, '종가 대조 완료')
+  assert.equal(days.j.meta['2026-12-12'].groups.close, 2)
+  assert.equal((await call('scan-days')).s, 401)
+  // 묶음 하나를 쪽으로 나눠 읽는다: total·offset·items·names·overlap·coverage·failed
+  const log = await call('scan-log/2026-12-12/close?offset=0&limit=1', { token: TOKEN })
+  assert.equal(log.s, 200)
+  assert.equal(log.j.day, '2026-12-12'); assert.equal(log.j.group, 'close')
+  assert.equal(log.j.total, 2); assert.equal(log.j.limit, 1)
+  assert.deepEqual(log.j.items, [CLOSE.close[0]])
+  assert.deepEqual(log.j.names, { '005930': '삼성전자' })   // 이 쪽에 실린 종목만
+  assert.deepEqual(log.j.overlap, [3, 1, 0, 0, 0])
+  assert.equal(log.j.coverage, 2); assert.equal(log.j.failed, 0); assert.equal(log.j.authority, 'NONE')
+  // 요약(묶음 생략)
+  const sum = await call('scan-log/2026-12-12', { token: TOKEN })
+  assert.equal(sum.j.groups.close, 2); assert.equal(sum.j.groups.shortlist, 1)
+  assert.equal(sum.j.funnel.status, '종가 대조 완료')
+  // 장중 누적·지금 포착
+  const hits = await call('scan-log/2026-12-15/hits?limit=2', { token: TOKEN })
+  assert.equal(hits.j.total, 2); assert.deepEqual(hits.j.excluded, { '000660': '단독 뉴스 없음' })
+  const cur = await call('scan-log/2026-12-15/current', { token: TOKEN })
+  assert.equal(cur.j.total, 1); assert.deepEqual(cur.j.items[0], LIVE.rows[0])
+  // 모르는 묶음·없는 날짜·잘못된 날짜
+  assert.equal((await call('scan-log/2026-12-12/nope', { token: TOKEN })).j.code, 'gems_group_unknown')
+  assert.equal((await call('scan-log/1999-01-01/close', { token: TOKEN })).s, 404)
+  assert.equal((await call('scan-log/2026-13-01/close', { token: TOKEN })).s, 400)
+  // 스냅샷도 같은 블록을 압축 풀린 모양으로 준다(앱은 압축을 몰라도 된다)
+  const snap = await call('snapshot', { token: TOKEN })
+  assert.equal(snap.j.sections.searchers.closing_scan.close.length, 2)
+  assert.equal(snap.j.sections.system.system.live_scan.ttl, 90)
+  assert.deepEqual(snap.j.meta.scan_days, ['2026-12-15', '2026-12-12'])
+})
+
+test('HTTP: 날짜별 이력은 서버를 다시 띄워도 남고, 저장 파일에 열쇠·압축 원문이 없다', async () => {
+  await nap(1600)
+  await stop()
+  await up()
+  const days = await call('scan-days', { token: TOKEN })
+  assert.deepEqual(days.j.days, ['2026-12-15', '2026-12-12'])
+  const log = await call('scan-log/2026-12-12/close', { token: TOKEN })
+  assert.equal(log.j.total, 2)
+  assert.deepEqual(log.j.items[1], CLOSE.close[1])
+  const file = path.join(home, 'gems-scan-days.json')
+  const raw = fs.readFileSync(file, 'utf8')
+  assert.ok(!raw.includes(TOKEN))
+  assert.ok(!raw.includes('base64'))
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
 })
