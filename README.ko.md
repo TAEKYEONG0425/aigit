@@ -121,6 +121,9 @@ ChatGPT 닷츠·그록봇·피클·키링처럼 회사 서버에서 도는 에�
 - `POST /api/gems/snapshot` — 집 PC가 현황을 올림(섹션 단위·바뀐 것만)
 - `GET /api/gems/snapshot` — 전체 현황 + 섹션별 갱신 시각(없는 섹션은 `meta.missing`)
 - `POST·GET /api/gems/ai-scores` — 3인 합의 점수(GPT·Gemini·태콩)를 올리고 집 PC가 폴링
+- `GET /api/gems/scan-days` · `GET /api/gems/scan-log/<날짜>/<묶음>` — 날짜별 검색 이력(최근 10일, 조회 전용)
+
+큰 목록은 집 PC가 `{ encoding: "zlib+base64", bytes, data }`로 올리고 서버가 풀어서 보관합니다(앱은 압축을 몰라도 됩니다). 풀지 못한 블록은 그 블록만 `needs_check`(자료 확인 필요)로 표시하고 나머지는 그대로 둡니다.
 
 열쇠(`GEMS_RELAY_TOKEN`, 16자 이상)가 없으면 중계는 꺼져 있고 503을 돌려줍니다. 상한은 스냅샷 4MB·섹션 2MB·점수 256KB입니다.
 사용법·섹션 모양·인증·문제 해결은 [docs/GEMS_RELAY_API.md](docs/GEMS_RELAY_API.md)에 정리했습니다.
