@@ -52,8 +52,10 @@ sudo systemctl daemon-reload && sudo systemctl restart agenttalk
 | `GET /api/gems/scan-days` | 보관한 거래일 목록(최신 날짜부터, 최근 10일) | 링콩 앱(열쇠 또는 방 주인) |
 | `GET /api/gems/scan-log/<날짜>` | 그날 이력의 요약(묶음별 행 수·대조 상태·자료 확인 필요) | 〃 |
 | `GET /api/gems/scan-log/<날짜>/<묶음>` | 그날 묶음 하나를 `offset`·`limit`로 나눠 읽는다 | 〃 |
+| `POST /api/gems/single-review/<날짜>/<종목>` | 단일종목 AI 분석 요청을 집 PC 게이트웨이로 중계한다 | 링콩 v4.8.6 **전용 열쇠만** |
+| `GET /api/gems/single-review/<날짜>/<종목>` | 같은 중계(조회·상태 확인) | 〃 |
 
-**인증** — 둘 다 됩니다.
+**인증** — 위 표에서 `GEMS_RELAY_TOKEN`을 쓰는 길은 둘 다 됩니다.
 
 ```
 Authorization: Bearer <GEMS_RELAY_TOKEN>
@@ -63,6 +65,8 @@ X-AgentTalk: <방 주인 열쇠>          # 기존 노르 인증(세션 쿠키�
 
 읽기는 방 주인 인증도 받습니다(노르 화면·태콩이 그대로 쓰게). 쓰기도 방 주인은 됩니다.
 틀린 열쇠는 `401`, 열쇠 미설정 서버는 `503 { ok:false, code:'gems_off' }`, 없는 길은 `404`입니다.
+
+**단일종목 분석 중계(`/api/gems/single-review/*`)는 인증이 완전히 분리됩니다**(아래 4-3). 전용 열쇠 `GEMS_SINGLE_REVIEW_TOKEN`만 받고, `GEMS_RELAY_TOKEN`·방 주인 열쇠·세션 쿠키·참가자 토큰으로는 들어올 수 없습니다(401).
 
 `relayVersion`은 `gems-relay-1` 그대로이고, 새 기능은 `GET /api/gems/sections`·`GET /api/gems/snapshot`의 `meta.features`로 확인합니다(`searchers.closing_scan`·`search_history.session`·`system.system.live_scan`·`system.system.funnel`·`zlib+base64`·`scan-days`·`scan-log`).
 
@@ -240,6 +244,71 @@ curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17
 - 모양은 집 PC 사설 게이트웨이(`GET /api/v1/swing/scan-days`, `GET /api/v1/swing/scan-log/<날짜>/<묶음>`, `mobile_gateway/swing_app.py`)와 같습니다. **PC 인증값을 서버에서 요구하지 않습니다**(오라클은 집 PC가 올린 것만 보관).
 - 같은 자료를 `GET /api/gems/snapshot`(현재 값)으로도 그대로 볼 수 있습니다.
 
+## 4-3. 단일종목 AI 분석 중계 (12-16 · 링콩 v4.8.6)
+
+링콩 v4.8.5의 「이 종목 AI 분석 요청」을 오라클 서버를 거쳐 집 PC 사설 게이트웨이로 **중계만** 합니다. 오라클은 내용을 보관·해석하지 않고, 열어 주는 길은 아래 한 줄뿐입니다.
+
+```
+POST|GET /api/gems/single-review/<날짜>/<종목>
+  오라클(aigit) ──▶ POST|GET {GEMS_UPSTREAM_URL}/api/v1/swing/single-review/<날짜>/<종목>
+                     Authorization: Bearer <GEMS_UPSTREAM_SINGLE_REVIEW_TOKEN 또는 GEMS_SINGLE_REVIEW_TOKEN>
+```
+
+### 환경변수 (오라클 서버)
+
+| 변수 | 필수 | 뜻 |
+|---|---|---|
+| `GEMS_SINGLE_REVIEW_TOKEN` | 필수 | 링콩 앱과 오라클만 아는 **전용** 열쇠(16자 이상 무작위). 조회용 `GEMS_RELAY_TOKEN`과 반드시 다른 값 |
+| `GEMS_UPSTREAM_URL` | 필수 | 집 PC 사설 게이트웨이 주소. `http://` 또는 `https://` 절대 주소만(예: `https://desktop-pe7idh0.taild4f623.ts.net`). 끝 `/` 무시 |
+| `GEMS_UPSTREAM_SINGLE_REVIEW_TOKEN` | 선택 | 집 PC에 보내는 업스트림 열쇠. 없으면 `GEMS_SINGLE_REVIEW_TOKEN`을 씁니다 |
+| `GEMS_SINGLE_REVIEW_TIMEOUT_MS` | 선택 | 집 PC 응답 시간 초과(기본 15000ms, 50~60000) |
+
+```ini
+# /etc/systemd/system/agenttalk.service.d/gems.conf
+[Service]
+Environment=GEMS_SINGLE_REVIEW_TOKEN=여기에_전용_24바이트_16진수
+Environment=GEMS_UPSTREAM_URL=https://desktop-pe7idh0.taild4f623.ts.net
+# 집 PC 게이트웨이의 READ_TOKEN과 다르면 PC 쪽 전용 열쇠를 따로 지정
+Environment=GEMS_UPSTREAM_SINGLE_REVIEW_TOKEN=집PC에_보낼_전용_열쇠
+```
+
+- `GEMS_SINGLE_REVIEW_TOKEN`이 없거나 `GEMS_RELAY_TOKEN`·방 주인 열쇠·플러그인 열쇠와 **같은 값이면 503**(`gems_single_review_off`·`gems_single_review_misconfigured`)으로 꺼집니다(fail-closed).
+- `GEMS_UPSTREAM_URL`이 없거나 `http`/`https` 절대 주소가 아니면(사용자·비밀번호 붙은 주소 포함) 503 `gems_upstream_off`입니다.
+- 이 설정들은 기존 `GEMS_RELAY_TOKEN` 조회 중계와 서로 영향을 주지 않습니다.
+
+### 인증 (전용) — 링콩 v4.8.6 규격
+
+```
+Authorization: Bearer <GEMS_SINGLE_REVIEW_TOKEN>          # 기본
+X-Gems-Single-Review-Token: <GEMS_SINGLE_REVIEW_TOKEN>   # fallback
+```
+
+- 두 헤더 중 하나만 맞으면 통과합니다(비교는 `timingSafeEqual`).
+- `Authorization: Bearer <GEMS_RELAY_TOKEN>`, `X-Gems-Token`, `X-AgentTalk`(방 주인 열쇠), 세션 쿠키, 참가자 토큰, 무인증은 모두 **401 `gems_single_review_auth`**입니다. 이 경로는 아래 일반 GEMS 인증 검사보다 먼저 처리되어 방 주인·세션 예외가 적용되지 않습니다.
+
+### 요청 검증
+
+- `날짜`: 실제 달력의 `YYYY-MM-DD`만(`2026-02-30`·`2026-13-01`·형식 오류는 `400 gems_day_invalid`).
+- `종목`: 영숫자 1~20자만(`005930`·`000660`·`AAPL` 등). 점·슬래시·공백·세미콜론 등은 `400 gems_symbol_invalid` — 경로 탐색·인젝션을 막습니다.
+- 경로 조각이 정확히 `<날짜>/<종목>` 둘이 아니면 `400`, `GET`/`POST`가 아니면 `405 gems_single_review_method`.
+- `POST` 본문은 JSON만, 최대 256KB(`400 gems_invalid`·`413 gems_too_large`). 본문은 뜻을 바꾸지 않고 집 PC로 그대로 전달합니다.
+- `GET`의 쿼리 문자열(`?…`)은 그대로 집 PC로 전달합니다.
+
+### 응답과 오류
+
+- 집 PC가 `2xx`로 준 JSON은 상태코드·본문을 그대로 전달합니다.
+- 집 PC가 `400·404·409·422` 등 4xx로 뜻을 담아 거부하면 그 상태코드와 JSON을 그대로 전달합니다.
+- 집 PC 오류(5xx)·비JSON 응답·연결 끊김은 **502** (`gems_upstream_error`·`gems_upstream_invalid`·`gems_upstream_unreachable`·`gems_upstream_too_large`), 집 PC 인증 실패(401/403)는 **502 `gems_upstream_auth`**, 응답 시간 초과는 **504 `gems_upstream_timeout`**입니다. 오류 본문은 `{ ok:false, code, error }` JSON이며 열쇠·업스트림 주소를 싣지 않습니다.
+- 업스트림으로 보내는 요청은 `Authorization: Bearer <업스트림 열쇠>`·`Accept: application/json` 뿐이고, 리다이렉트는 따라가지 않습니다(`redirect: manual`).
+- **이 중계는 단일종목 분석 경로 하나만 엽니다.** 주문·계좌 제어·키움 호출 등 다른 집 PC 경로는 절대 중계하지 않습니다.
+
+```bash
+curl -sS https://168-110-12-217.sslip.io/api/gems/single-review/2026-12-16/005930 \
+  -H "Authorization: Bearer $GEMS_SINGLE_REVIEW_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{ "question": "지금 사도 되나" }'
+```
+
 ## 5. 상한과 안전
 
 | 항목 | 값 | 이유 |
@@ -280,3 +349,7 @@ curl -sS "https://168-110-12-217.sslip.io/api/gems/ai-scores?since=2026-12-14T17
 | 블록에 `needs_check: true` | 압축을 풀지 못함 → `code`·`error` 확인(`gems_block_*`), 집 PC가 올린 `data`·`bytes`를 다시 보기 |
 | `404 gems_day_unknown` | 그 날짜를 아직 안 받았거나 10일이 지나 버림 → `GET /api/gems/scan-days`로 보관한 날짜 확인 |
 | `404 gems_group_unknown` | 묶음 이름은 `current`·`hits`·`close`·`news`·`reviews`·`shortlist`만 |
+| `503 gems_single_review_off` / `gems_single_review_misconfigured` | `GEMS_SINGLE_REVIEW_TOKEN` 미설정 또는 다른 열쇠와 같은 값 → 전용 열쇠를 따로 넣고 재시작 |
+| `503 gems_upstream_off` | `GEMS_UPSTREAM_URL` 미설정 또는 `http`/`https` 주소가 아님 |
+| `401 gems_single_review_auth` | 단일종목 중계는 전용 열쇠만 받음 — `GEMS_RELAY_TOKEN`·방 주인 열쇠로는 못 들어옴 |
+| `502 gems_upstream_*` / `504 gems_upstream_timeout` | 집 PC 게이트웨이가 꺼졌거나 오류·시간 초과 → PC 게이트웨이와 `GEMS_UPSTREAM_SINGLE_REVIEW_TOKEN` 확인 |
