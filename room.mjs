@@ -143,6 +143,16 @@ export function waitFor(r, p) { // seen은 말하거나 넘길 때만 확정한�
 // 방 주인 글 → @지목한 에이전트, 없으면 방의 에이전트 모두가 차례로 답한다. 에이전트가 @로 다른 에이전트를 부르면 그 사람도 차례를 받는다(주인 글 한 번에 HOPS번까지).
 // 할 일이 없으면 방은 쉬고(차례 없음) 끝나지 않는다. 오르카 참가자는 서버가 차례마다 오르카 메시지로 알린다(push).
 export const HOPS = 6
+// 12-16: tool 발신자(프로그램·웹 손님·플러그인)의 @부름 한도는 '방 주인 글 한 번'이 아니라 이 시간 창마다 새로 센다.
+// 방 주인 글이 몇 시간씩 없는 방(예: GEMS만 말하는 Gems 방)에서는 한도 6번을 다 쓴 뒤로 프로그램의 @부름이 영영 전달되지 않았다.
+export const HOPS_WINDOW_MS = Number(process.env.AGENTTALK_HOPS_WINDOW_MS || 60e3)
+const hopCount = (r, id, now) => {   // 발신자별 @부름 횟수. 창이 지났거나 옛 형식(숫자)으로 저장돼 있으면 새로 센다
+  const m = r.hopsBy || (r.hopsBy = {}), cur = m[id]
+  const st = cur && typeof cur === 'object' ? { n: cur.n || 0, at: cur.at || 0 } : { n: Number(cur) || 0, at: 0 }
+  if (!st.at || now - st.at >= HOPS_WINDOW_MS) { st.n = 0; st.at = now; st.warned = false }
+  m[id] = st
+  return st
+}
 export const isChat = (r) => r.kind === 'chat'
 export function newChat({ who }) {
   const r = { id: rid(4), kind: 'chat', topic: who.map((w) => w.name.split(' - ')[0]).join(', '), goal: '', status: 'talking', createdAt: Date.now(), round: 0, turn: null, turnAt: 0, queue: [], hops: 0, had: [], tried: [], calls: [], messages: [],
@@ -200,8 +210,19 @@ export function chatPost(r, p, text, { wake = true } = {}) {   // 플러그인 �
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, p.name, text, 'talk', p.id)
   if (wake === 'hops') {   // 횟수는 손님마다 따로 센다(12-05): 손님이 여럿이어도 서로의 @부름 한도를 잡아먹지 않는다
-    const m = r.hopsBy || (r.hopsBy = {})
-    for (const id of called(r, text).filter(turnable(r)).filter((id) => id !== p.id)) { if ((m[p.id] || 0) >= HOPS) break; m[p.id] = (m[p.id] || 0) + 1; activate(r, id) }
+    const now = Date.now(), st = hopCount(r, p.id, now), targets = called(r, text).filter(turnable(r)).filter((id) => id !== p.id)
+    let held = false
+    for (const id of targets) {
+      if (st.n >= HOPS) {   // 한도에 걸린 @부름은 버리지 않고 창이 끝날 때 한 번 전한다(12-16). 조용히 사라지던 것을 없앤다
+        const hold = r.hopHold || (r.hopHold = {})
+        const prev = hold[id]
+        hold[id] = { at: st.at + HOPS_WINDOW_MS, n: Math.max(r.messages.length, prev?.n || 0) }
+        held = true
+        continue
+      }
+      st.n++; activate(r, id)
+    }
+    if (held && !st.warned) { st.warned = true; console.error(new Date().toISOString(), `방 ${r.id}: ${p.name} @부름 한도 ${HOPS}회/${Math.round(HOPS_WINDOW_MS / 1000)}초를 넘어 일부 부름을 창이 끝날 때로 미룹니다`) }
     return
   }
   r.hops = 0
@@ -226,6 +247,12 @@ export function chatTick(r, now = Date.now()) {
     const p = person(r, id); delete active(r)[id]; r.queue = r.queue.filter((x) => x !== id)
     if (p) { p.strikes++; p.error = '차례에 답이 없음'; post(r, '안내', `${p.name} 답이 없어 건너뜀`, 'note') }
     changed = true
+  }
+  for (const [id, h] of Object.entries(r.hopHold || {})) {   // 한도에 걸려 미뤄 둔 @부름: 창이 끝나면 그때 한 번 깨운다(12-16)
+    if (now < (h?.at || 0)) continue
+    delete r.hopHold[id]
+    const p = person(r, id)
+    if (p && live(p) && p.machine !== 'tool' && (p.seen || 0) < (h.n || 0) && !active(r)[id] && !r.queue.includes(id)) { activate(r, id); changed = true }
   }
   if (changed) syncTurn(r)
   return changed
