@@ -28,10 +28,50 @@ test('웹 손님 여럿: @부름 한도(HOPS)는 손님마다 따로 센다', ()
   const r = chatRoom(), A = r.people.find((p) => p.harness === 'g1'), B = r.people.find((p) => p.harness === 'g2')
   R.chatTell(r, '시작합니다')
   for (let i = 0; i < R.HOPS + 3; i++) R.chatPost(r, A, `@크루 ${i}번째 부름`, { wake: 'hops' })
-  assert.equal(r.hopsBy[A.id], R.HOPS)   // 한도까지만 깨운다
+  assert.equal(r.hopsBy[A.id].n, R.HOPS)   // 한도까지만 깨운다
   assert.equal(r.hopsBy[B.id], undefined)   // 다른 손님의 한도는 그대로
   R.chatPost(r, B, '@크루 나도 불러', { wake: 'hops' })
-  assert.equal(r.hopsBy[B.id], 1)   // A가 한도를 다 써도 B는 자기 몫을 쓴다
+  assert.equal(r.hopsBy[B.id].n, 1)   // A가 한도를 다 써도 B는 자기 몫을 쓴다
+})
+
+// ── 12-16: tool 발신자(프로그램 GEMS·웹 손님·플러그인)의 @부름이 방 주인 글 없이 몇 시간 버려지던 것 ──
+// Gems 방(c3e4dedd): GEMS가 @태콩으로 보낸 6번째 부름까지는 전달됐고, 그 뒤 14:25·19:56·19:57·21:10·21:11·21:28 부름은 방 주인이 21:38에 @태콩을 칠 때까지 전달되지 않았다
+const toolRoom = () => {
+  const r = chatRoom(), A = r.people.find((p) => p.harness === 'g1'), C = r.people.find((p) => p.name === '크루 - 집')
+  R.chatJoin(r, C)
+  const clear = () => { r.queue = []; r.active = {}; r.turn = null; r.turnAt = 0 }   // 크루가 다 답해 차례가 빈 상태
+  return { r, A, C, clear }
+}
+
+test('tool 발신자 @부름 한도는 시간 창(HOPS_WINDOW_MS)마다 새로 센다 — 방 주인 글이 없어도 다시 깨운다(12-16)', () => {
+  const { r, A, C, clear } = toolRoom()
+  for (let i = 0; i < R.HOPS; i++) { R.chatPost(r, A, `@크루 ${i}번째 부름`, { wake: 'hops' }); clear() }
+  assert.equal(r.hopsBy[A.id].n, R.HOPS)
+  R.chatPost(r, A, '@크루 창 안 부름', { wake: 'hops' })
+  assert.ok(!(r.active || {})[C.id])   // 창 안에서는 바로 깨우지 않는다
+  assert.equal(r.hopHold[C.id].n > 0, true)   // 대신 미뤄 두고
+  r.hopsBy[A.id].at = Date.now() - R.HOPS_WINDOW_MS - 1   // 창이 지나면
+  R.chatPost(r, A, '@크루 창 지난 부름', { wake: 'hops' })
+  assert.equal(r.hopsBy[A.id].n, 1)   // 새로 세고
+  assert.equal(r.turn, C.id)   // 다시 깨운다
+})
+
+test('한도에 걸린 @부름은 창이 끝날 때 한 번 전달된다(12-16)', () => {
+  const { r, A, C, clear } = toolRoom()
+  for (let i = 0; i < R.HOPS; i++) { R.chatPost(r, A, `@크루 ${i}번째 부름`, { wake: 'hops' }); clear() }
+  C.seen = r.messages.length
+  R.chatPost(r, A, '@크루 이 부름은 한도에 걸린다', { wake: 'hops' })
+  assert.ok(!(r.active || {})[C.id]); assert.ok(r.hopHold[C.id])
+  R.chatTick(r, Date.now() + R.HOPS_WINDOW_MS + 1)   // 창이 끝나면
+  assert.equal(r.turn, C.id)   // 미뤄 둔 그 부름이 그때 전달된다
+})
+
+test('옛 형식(숫자)으로 저장된 @부름 한도는 창이 지난 것으로 보고 새로 센다(12-16)', () => {
+  const { r, A, C } = toolRoom()
+  r.hopsBy = { [A.id]: R.HOPS }   // 12-16 이전 방: 숫자로 저장돼 한도가 꽉 찬 상태
+  R.chatPost(r, A, '@크루 다시', { wake: 'hops' })
+  assert.equal(r.hopsBy[A.id].n, 1)
+  assert.equal(r.turn, C.id)
 })
 
 // ── 서버를 띄워 손님 만들기·로그인·한 방 대화·방 메시지 API ──
