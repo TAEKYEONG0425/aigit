@@ -20,6 +20,7 @@ import { authRoutes } from './owner-auth-web.mjs'
 import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, paths as pkPaths, readPickles, noteProfile as pkNoteProfile, removePickle as pkRemove, running as pkRunning, addPickle as pkAdd, updatePickle as pkUpdate, connected as pkConnected, displayName as pkDisplay } from './pickles.mjs'
 import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10): 숫자만 저장·노출한다
 import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION, RELAY_FEATURES as GEMS_FEATURES } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
+import { createSingleReviewProxy, MAX_REQUEST_BYTES as GEMS_SINGLE_REVIEW_MAX_BODY } from './gems-single-review.mjs'   // GEMS 단일종목 AI 분석 중계(12-16): 전용 열쇠로 PC 사설 게이트웨이에 중계만
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -63,6 +64,16 @@ const same = (a, b) => { a = Buffer.from(a || ''); b = Buffer.from(b); return a.
 const GEMS_TOKEN = String(process.env.GEMS_RELAY_TOKEN || '').trim()
 const GEMS = createGemsRelay({ home: HOME, token: GEMS_TOKEN })
 if (!GEMS_TOKEN) console.log('GEMS 중계 꺼짐: GEMS_RELAY_TOKEN이 없습니다')
+// GEMS 단일종목 AI 분석 중계(12-16): 링콩 「이 종목 AI 분석 요청」을 PC 사설 게이트웨이로 중계한다.
+// 전용 열쇠(GEMS_SINGLE_REVIEW_TOKEN)만 받고, 조회용 열쇠·방 주인 열쇠·플러그인 열쇠와 같으면 꺼진다.
+const GEMS_SINGLE_REVIEW = createSingleReviewProxy({
+  token: process.env.GEMS_SINGLE_REVIEW_TOKEN,
+  upstreamUrl: process.env.GEMS_UPSTREAM_URL,
+  upstreamToken: String(process.env.GEMS_UPSTREAM_SINGLE_REVIEW_TOKEN || '').trim() || String(process.env.GEMS_SINGLE_REVIEW_TOKEN || '').trim(),
+  timeoutMs: Number(process.env.GEMS_SINGLE_REVIEW_TIMEOUT_MS) || undefined,
+  otherTokens: [GEMS_TOKEN, OWNER, PLUG],
+})
+if (!GEMS_SINGLE_REVIEW.on) console.log(`GEMS 단일종목 분석 중계 꺼짐: ${GEMS_SINGLE_REVIEW.offCode}`)
 function run(cmd, args, input, ms) {
   return new Promise((ok) => {
     const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(ANTHROPIC_|CLAUDE)/.test(k)) delete env[k]
@@ -462,6 +473,31 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'hello') return send({ app: 'agenttalk', version: VERSION, dir: DIR, pid: process.pid })   // 판·자리: 플러그인이 새 판이면 옛 서버를 바꿔 띄운다
     // ── GEMS 현황 중계(12-15): 집 PC → 오라클(보관) → 링콩 앱·태콩(보기만). 아래 일반 POST 본문 파서보다 먼저 둔다(4MB)
     if (seg[1] === 'gems') {
+      // 단일종목 AI 분석 중계(12-16): 아래 일반 GEMS 인증(조회용 열쇠·방 주인 허용)보다 먼저 처리해 전용 열쇠만 받는다.
+      if (seg[2] === 'single-review') {
+        if (!GEMS_SINGLE_REVIEW.on) return send({ ok: false, code: GEMS_SINGLE_REVIEW.offCode, error: GEMS_SINGLE_REVIEW.offCode === 'gems_upstream_off' ? 'GEMS 업스트림 주소가 설정되지 않았습니다(GEMS_UPSTREAM_URL)' : 'GEMS 단일종목 분석 중계가 꺼져 있습니다(GEMS_SINGLE_REVIEW_TOKEN 미설정·분리 오류)' }, 503)
+        if (!GEMS_SINGLE_REVIEW.auth(q.headers)) return send({ ok: false, code: 'gems_single_review_auth', error: '단일종목 분석 중계 전용 열쇠가 필요합니다(Authorization: Bearer 또는 X-Gems-Single-Review-Token)' }, 401)
+        if (q.method !== 'POST' && q.method !== 'GET') return send({ ok: false, code: 'gems_single_review_method', error: 'GET 또는 POST만 받습니다' }, 405)
+        if (seg.length !== 5) return send({ ok: false, code: 'gems_day_invalid', error: '경로는 /api/gems/single-review/<YYYY-MM-DD>/<종목> 입니다' }, 400)
+        let day = '', symbol = ''
+        try { day = decodeURIComponent(seg[3] || ''); symbol = decodeURIComponent(seg[4] || '') } catch { return send({ ok: false, code: 'gems_day_invalid', error: '경로 값을 읽지 못했습니다' }, 400) }
+        if (!GEMS_SINGLE_REVIEW.validDay(day)) return send({ ok: false, code: 'gems_day_invalid', error: '거래일이 올바르지 않습니다(실제 달력의 YYYY-MM-DD)' }, 400)
+        if (!GEMS_SINGLE_REVIEW.validSymbol(symbol)) return send({ ok: false, code: 'gems_symbol_invalid', error: '종목 형식이 올바르지 않습니다(영숫자 1~20자)' }, 400)
+        let raw = ''
+        if (q.method === 'POST') {
+          const bs = []; let n = 0
+          for await (const d of q) { n += d.length; if (n > GEMS_SINGLE_REVIEW_MAX_BODY) return send({ ok: false, code: 'gems_too_large', error: `본문이 너무 큽니다(상한 ${GEMS_SINGLE_REVIEW_MAX_BODY}바이트)` }, 413); bs.push(d) }
+          raw = Buffer.concat(bs).toString('utf8').trim()
+          if (raw) { try { JSON.parse(raw) } catch { return send({ ok: false, code: 'gems_invalid', error: '본문이 JSON이 아닙니다' }, 400) } }
+        }
+        try {
+          const out = await GEMS_SINGLE_REVIEW.forward({ method: q.method, day, symbol, body: raw, search: q.method === 'GET' ? u.search : '' })
+          return send(out.json, out.status)
+        } catch (e) {
+          if (e && e.status) return send({ ok: false, code: e.code || 'gems_upstream_error', error: String(e.message || '').slice(0, 200) }, e.status)
+          throw e
+        }
+      }
       if (!GEMS.on) return send({ ok: false, code: 'gems_off', error: 'GEMS 중계가 꺼져 있습니다(서버에 GEMS_RELAY_TOKEN 미설정)' }, 503)
       if (!GEMS.auth(q.headers) && !isOwner) throw bad('GEMS 중계 열쇠가 필요합니다(Authorization: Bearer 또는 X-Gems-Token)', 401)   // 집 PC·앱은 열쇠, 방 주인은 기존 열쇠·세션
       const act = seg[2] || '', qs = Object.fromEntries(u.searchParams)
