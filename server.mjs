@@ -21,6 +21,7 @@ import { DEFAULT_ID as PK_DEFAULT, MAX_PICKLES as PK_MAX, validId as pkValidId, 
 import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10): 숫자만 저장·노출한다
 import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION, RELAY_FEATURES as GEMS_FEATURES } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
 import { createSingleReviewProxy, MAX_REQUEST_BYTES as GEMS_SINGLE_REVIEW_MAX_BODY } from './gems-single-review.mjs'   // GEMS 단일종목 AI 분석 중계(12-16): 전용 열쇠로 PC 사설 게이트웨이에 중계만
+import { createControlProxy, MAX_REQUEST_BYTES as GEMS_CONTROL_MAX_BODY } from './gems-control.mjs'   // GEMS 실거래 켜기/끄기 중계(12-17): 전용 열쇠로 PC에 start/stop만 중계
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -74,6 +75,16 @@ const GEMS_SINGLE_REVIEW = createSingleReviewProxy({
   otherTokens: [GEMS_TOKEN, OWNER, PLUG],
 })
 if (!GEMS_SINGLE_REVIEW.on) console.log(`GEMS 단일종목 분석 중계 꺼짐: ${GEMS_SINGLE_REVIEW.offCode}`)
+// GEMS 실거래 켜기/끄기 중계(12-17): 전용 열쇠(GEMS_CONTROL_TOKEN)만 받고, 조회용·단일종목·방 주인·플러그인 열쇠와 같으면 꺼진다.
+// 집 PC로 나가는 것은 {"action":"start"|"stop"} 하나뿐 — 주문·계좌·출금·키움 길은 열지 않는다.
+const GEMS_CONTROL = createControlProxy({
+  token: process.env.GEMS_CONTROL_TOKEN,
+  upstreamUrl: process.env.GEMS_UPSTREAM_URL,
+  upstreamToken: String(process.env.GEMS_UPSTREAM_CONTROL_TOKEN || '').trim(),
+  timeoutMs: Number(process.env.GEMS_CONTROL_TIMEOUT_MS) || undefined,
+  otherTokens: [GEMS_TOKEN, String(process.env.GEMS_SINGLE_REVIEW_TOKEN || '').trim(), OWNER, PLUG],
+})
+if (!GEMS_CONTROL.on) console.log(`GEMS 실거래 제어 중계 꺼짐: ${GEMS_CONTROL.offCode}`)
 function run(cmd, args, input, ms) {
   return new Promise((ok) => {
     const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(ANTHROPIC_|CLAUDE)/.test(k)) delete env[k]
@@ -473,6 +484,28 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'hello') return send({ app: 'agenttalk', version: VERSION, dir: DIR, pid: process.pid })   // 판·자리: 플러그인이 새 판이면 옛 서버를 바꿔 띄운다
     // ── GEMS 현황 중계(12-15): 집 PC → 오라클(보관) → 링콩 앱·태콩(보기만). 아래 일반 POST 본문 파서보다 먼저 둔다(4MB)
     if (seg[1] === 'gems') {
+      // 실거래 켜기/끄기 중계(12-17): 아래 일반 GEMS 인증(조회용 열쇠·방 주인 허용)보다 먼저 처리해 전용 열쇠만 받는다.
+      // 열거나 끄는 길은 이 한 줄(/api/gems/control)뿐이고, 집 PC로 나가는 것도 action 하나뿐이다.
+      if (seg[2] === 'control') {
+        if (!GEMS_CONTROL.on) return send({ ok: false, code: GEMS_CONTROL.offCode, error: GEMS_CONTROL.offCode === 'gems_upstream_off' ? 'GEMS 업스트림 주소가 설정되지 않았습니다(GEMS_UPSTREAM_URL)' : 'GEMS 실거래 제어 중계가 꺼져 있습니다(GEMS_CONTROL_TOKEN 미설정·분리 오류)' }, 503)
+        if (!GEMS_CONTROL.auth(q.headers)) return send({ ok: false, code: 'gems_control_auth', error: '실거래 제어 전용 열쇠가 필요합니다(Authorization: Bearer 또는 X-Gems-Control-Token)' }, 401)
+        if (q.method !== 'POST') return send({ ok: false, code: 'gems_control_method', error: 'POST만 받습니다' }, 405)
+        if (seg.length !== 3) return send({ ok: false, code: 'gems_control_path', error: '경로는 /api/gems/control 입니다' }, 400)
+        const bs = []; let n = 0
+        for await (const d of q) { n += d.length; if (n > GEMS_CONTROL_MAX_BODY) return send({ ok: false, code: 'gems_control_too_large', error: `본문이 너무 큽니다(상한 ${GEMS_CONTROL_MAX_BODY}바이트)` }, 413); bs.push(d) }
+        const raw = Buffer.concat(bs).toString('utf8').trim()
+        let req = null
+        try { req = raw ? JSON.parse(raw) : null } catch { return send({ ok: false, code: 'gems_invalid', error: '본문이 JSON이 아닙니다' }, 400) }
+        const action = req && typeof req === 'object' && !Array.isArray(req) ? req.action : undefined
+        if (!GEMS_CONTROL.validAction(action)) return send({ ok: false, code: 'gems_action_invalid', error: '동작은 "start" 또는 "stop"만 됩니다' }, 400)
+        try {
+          const out = await GEMS_CONTROL.forward({ action })
+          return send(out.json, out.status)
+        } catch (e) {
+          if (e && e.status) return send({ ok: false, code: e.code || 'gems_upstream_error', error: String(e.message || '').slice(0, 200) }, e.status)
+          throw e
+        }
+      }
       // 단일종목 AI 분석 중계(12-16): 아래 일반 GEMS 인증(조회용 열쇠·방 주인 허용)보다 먼저 처리해 전용 열쇠만 받는다.
       if (seg[2] === 'single-review') {
         if (!GEMS_SINGLE_REVIEW.on) return send({ ok: false, code: GEMS_SINGLE_REVIEW.offCode, error: GEMS_SINGLE_REVIEW.offCode === 'gems_upstream_off' ? 'GEMS 업스트림 주소가 설정되지 않았습니다(GEMS_UPSTREAM_URL)' : 'GEMS 단일종목 분석 중계가 꺼져 있습니다(GEMS_SINGLE_REVIEW_TOKEN 미설정·분리 오류)' }, 503)

@@ -1,9 +1,10 @@
 # GEMS 현황 중계 API (12-15)
 
-집 PC가 돌리는 **GEMS**의 현황을 오라클 서버(1GB)에 잠깐 담아 두고, **링콩 앱**과 **태콩**이 「보기만」 하게 하는 읽기 전용 중계입니다.
+집 PC가 돌리는 **GEMS**의 현황을 오라클 서버(1GB)에 잠깐 담아 두고, **링콩 앱**과 **태콩**이 「보기만」 하게 하는 중계입니다.
 판단·검색·주문은 집 PC가 하고, 중계는 **보관·전달만** 합니다. 폰에서 Tailscale을 켤 필요가 없고, 주문 권한이 서버 밖으로 나가지 않습니다.
+12-16부터 단일종목 AI 분석 중계(4-3), 12-17부터 **실거래 켜기/끄기** 중계(4-4)가 더해졌습니다 — 둘 다 전용 열쇠로만 들어오고, 오라클이 스스로 판단하는 길은 없습니다.
 
-- 코드: `gems-relay.mjs`(보관·합치기·점수), `server.mjs`(`/api/gems/*` 길)
+- 코드: `gems-relay.mjs`(보관·합치기·점수), `gems-single-review.mjs`(단일종목 중계), `gems-control.mjs`(실거래 켜기/끄기), `server.mjs`(`/api/gems/*` 길)
 - 저장: `~/.agenttalk/gems-snapshot.json` · `gems-ai-scores.json` · `gems-scan-days.json`(날짜별 검색 이력) (0600)
 - 관련: [GEMS PC와 Android 앱 인수인계](https://github.com/TAEKYEONG0425/gems-quant/blob/main/docs/GEMS_PC_MOBILE_HANDOFF_KO.md)
 
@@ -54,6 +55,7 @@ sudo systemctl daemon-reload && sudo systemctl restart agenttalk
 | `GET /api/gems/scan-log/<날짜>/<묶음>` | 그날 묶음 하나를 `offset`·`limit`로 나눠 읽는다 | 〃 |
 | `POST /api/gems/single-review/<날짜>/<종목>` | 단일종목 AI 분석 요청을 집 PC 게이트웨이로 중계한다 | 링콩 v4.8.6 **전용 열쇠만** |
 | `GET /api/gems/single-review/<날짜>/<종목>` | 같은 중계(조회·상태 확인) | 〃 |
+| `POST /api/gems/control` | **실거래 켜기 / 끄기**(`{"action":"start"|"stop"}`)를 집 PC 게이트웨이로 중계한다 | 링콩 **전용 열쇠만**(`GEMS_CONTROL_TOKEN`) |
 
 **인증** — 위 표에서 `GEMS_RELAY_TOKEN`을 쓰는 길은 둘 다 됩니다.
 
@@ -67,6 +69,8 @@ X-AgentTalk: <방 주인 열쇠>          # 기존 노르 인증(세션 쿠키�
 틀린 열쇠는 `401`, 열쇠 미설정 서버는 `503 { ok:false, code:'gems_off' }`, 없는 길은 `404`입니다.
 
 **단일종목 분석 중계(`/api/gems/single-review/*`)는 인증이 완전히 분리됩니다**(아래 4-3). 전용 열쇠 `GEMS_SINGLE_REVIEW_TOKEN`만 받고, `GEMS_RELAY_TOKEN`·방 주인 열쇠·세션 쿠키·참가자 토큰으로는 들어올 수 없습니다(401).
+
+**실거래 켜기/끄기(`/api/gems/control`)도 인증이 완전히 분리됩니다**(아래 4-4). 전용 열쇠 `GEMS_CONTROL_TOKEN`만 받고, `GEMS_RELAY_TOKEN`·`GEMS_SINGLE_REVIEW_TOKEN`·방 주인 열쇠·세션 쿠키·참가자 토큰으로는 들어올 수 없습니다(401).
 
 `relayVersion`은 `gems-relay-1` 그대로이고, 새 기능은 `GET /api/gems/sections`·`GET /api/gems/snapshot`의 `meta.features`로 확인합니다(`searchers.closing_scan`·`search_history.session`·`system.system.live_scan`·`system.system.funnel`·`zlib+base64`·`scan-days`·`scan-log`).
 
@@ -309,6 +313,88 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/single-review/2026-12-16/00593
   -d '{ "question": "지금 사도 되나" }'
 ```
 
+## 4-4. 실거래 켜기/끄기 중계 (12-17)
+
+링콩 앱의 **「실거래 켜기 / 끄기」** 를 오라클 서버를 거쳐 집 PC 사설 게이트웨이로 **중계만** 합니다. 오라클은 상태를 보관하지 않고, 집 PC가 켜고 끈 결과를 그대로 돌려줍니다.
+길은 **아래 하나뿐**입니다.
+
+```
+POST /api/gems/control   { "action": "start" | "stop" }
+  오라클(aigit) ──▶ POST {GEMS_UPSTREAM_URL}/api/v1/swing/control   { "action": "start" | "stop" }
+                     Authorization: Bearer <GEMS_UPSTREAM_CONTROL_TOKEN 또는 GEMS_CONTROL_TOKEN>
+```
+
+### 환경변수 (오라클 서버)
+
+| 변수 | 필수 | 뜻 |
+|---|---|---|
+| `GEMS_CONTROL_TOKEN` | 필수 | 오라클과 링콩 앱만 아는 **전용** 열쇠(16자 이상 무작위). `GEMS_RELAY_TOKEN`·`GEMS_SINGLE_REVIEW_TOKEN`과 반드시 다른 값 |
+| `GEMS_UPSTREAM_URL` | 필수 | 집 PC 사설 게이트웨이 주소(단일종목 분석 중계와 같은 값). `http://` 또는 `https://` 절대 주소만 |
+| `GEMS_UPSTREAM_CONTROL_TOKEN` | 선택 | 집 PC에 보내는 업스트림 열쇠. 없으면 `GEMS_CONTROL_TOKEN`을 씁니다 |
+| `GEMS_CONTROL_TIMEOUT_MS` | 선택 | 집 PC 응답 시간 초과(기본 15000ms, 50~60000) |
+
+```ini
+# /etc/systemd/system/agenttalk.service.d/gems.conf
+[Service]
+Environment=GEMS_CONTROL_TOKEN=여기에_전용_24바이트_16진수
+Environment=GEMS_UPSTREAM_URL=https://desktop-pe7idh0.taild4f623.ts.net
+Environment=GEMS_UPSTREAM_CONTROL_TOKEN=집PC에_보낼_전용_열쇠
+```
+
+- `GEMS_CONTROL_TOKEN`이 없거나 `GEMS_RELAY_TOKEN`·`GEMS_SINGLE_REVIEW_TOKEN`·방 주인 열쇠·플러그인 열쇠와 **같은 값이면 503**(`gems_control_off`·`gems_control_misconfigured`)으로 꺼집니다(fail-closed).
+- `GEMS_UPSTREAM_URL`이 없거나 `http`/`https` 절대 주소가 아니면(사용자·비밀번호 붙은 주소 포함) 503 `gems_upstream_off`입니다.
+- 이 설정들은 기존 `GEMS_RELAY_TOKEN` 조회 중계·단일종목 분석 중계와 서로 영향을 주지 않습니다.
+
+### 인증 (전용)
+
+```
+Authorization: Bearer <GEMS_CONTROL_TOKEN>          # 기본
+X-Gems-Control-Token: <GEMS_CONTROL_TOKEN>         # fallback
+```
+
+- 두 헤더 중 하나만 맞으면 통과합니다(비교는 `timingSafeEqual`).
+- `Authorization: Bearer <GEMS_RELAY_TOKEN>`, `Bearer <GEMS_SINGLE_REVIEW_TOKEN>`, `X-Gems-Token`, `X-AgentTalk`(방 주인 열쇠), 세션 쿠키, 참가자 토큰, 무인증은 모두 **401 `gems_control_auth`**입니다. 이 경로는 일반 GEMS 인증 검사보다 먼저 처리되어 방 주인·세션 예외가 적용되지 않습니다.
+
+### 요청
+
+```bash
+curl -sS https://168-110-12-217.sslip.io/api/gems/control \
+  -H "Authorization: Bearer $GEMS_CONTROL_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{ "action": "start" }'
+```
+
+```json
+{ "ok": true, "controlVersion": "gems-control-1", "action": "start", "live": true }
+```
+
+- 메서드는 **`POST`만**입니다. `GET`·`PUT`·`PATCH`·`DELETE`는 `405 gems_control_method`(인증을 통과한 뒤에 검사).
+- 본문은 JSON 한 개, **최대 4KB**(`413 gems_control_too_large`). JSON이 아니면 `400 gems_invalid`.
+- `action`은 **`"start"` 또는 `"stop"`뿐**입니다(앞뒤 공백만 허용). `START`·`trade`·`buy`·`sell`·`withdraw`·빈 값·숫자·객체는 `400 gems_action_invalid`이고 **집 PC를 부르지 않습니다**.
+- 집 PC로 넘기는 본문은 `{"action":"start"|"stop"}` **하나뿐**입니다. 같이 보낸 다른 필드(종목·수량·계좌 등)는 집 PC로 가지 않습니다.
+- 경로가 `/api/gems/control` 하나가 아니면 `400 gems_control_path`입니다.
+
+### 응답과 오류
+
+- 집 PC가 `2xx`로 준 JSON은 상태코드·본문을 그대로 전달합니다.
+- 집 PC가 `400·404·409·422` 등 4xx로 뜻을 담아 거부하면(예: 장중이 아니라 409) 그 상태코드와 JSON을 그대로 전달합니다.
+- 집 PC 오류(5xx)·비JSON 응답·연결 끊김은 **502** (`gems_upstream_error`·`gems_upstream_invalid`·`gems_upstream_unreachable`·`gems_upstream_too_large`), 집 PC 인증 실패(401/403)는 **502 `gems_upstream_auth`**, 시간 초과는 **504 `gems_upstream_timeout`**입니다. 오류 본문은 `{ ok:false, code, error }` JSON이며 열쇠·업스트림 주소를 싣지 않습니다.
+- 업스트림 요청은 `Authorization: Bearer <업스트림 열쇠>`·`Accept: application/json`·`Content-Type: application/json`이고, 리다이렉트는 따라가지 않습니다(`redirect: manual`).
+- **이 중계가 여는 집 PC 길은 `/api/v1/swing/control` 하나뿐입니다.** 주문·계좌 제어·출금·키움 호출 등 다른 제어 경로는 절대 중계하지 않습니다.
+
+| 코드 | 상태 | 뜻 |
+|---|---|---|
+| `gems_control_off` | 503 | `GEMS_CONTROL_TOKEN` 미설정 |
+| `gems_control_misconfigured` | 503 | 전용 열쇠가 다른 열쇠와 같은 값(미분리) |
+| `gems_upstream_off` | 503 | `GEMS_UPSTREAM_URL` 미설정 또는 형식 오류 |
+| `gems_control_auth` | 401 | 전용 열쇠가 아님(다른 열쇠·무인증) |
+| `gems_control_method` | 405 | `POST`가 아님 |
+| `gems_control_path` | 400 | 경로가 `/api/gems/control`이 아님 |
+| `gems_invalid` | 400 | 본문이 JSON이 아님 |
+| `gems_action_invalid` | 400 | `action`이 `start`/`stop`이 아님 |
+| `gems_control_too_large` | 413 | 본문이 4KB를 넘음 |
+| `gems_upstream_*` / `gems_upstream_timeout` | 502 / 504 | 집 PC 오류·연결 실패 / 시간 초과 |
+
 ## 5. 상한과 안전
 
 | 항목 | 값 | 이유 |
@@ -326,7 +412,7 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/single-review/2026-12-16/00593
 - 중계는 HTTPS 뒤에 두고, 48610 포트를 밖으로 열지 마세요([공개 주소로 열기](../README.ko.md#공개-주소로-열기-tailscale-없이)).
 - **올리지 말 것**: 계좌번호·API 키·토큰·주민번호·비밀번호. 중계는 그것을 걸러 내지 않습니다. 계좌는 `"****1234"` 같은 별칭으로.
 - CORS 헤더는 보내지 않습니다(링콩 앱·집 PC는 네이티브 HTTP). 브라우저 페이지에서 부르려면 같은 출처 프록시가 필요합니다.
-- 중계는 **읽기 전용**입니다. 주문·긴급정지 같은 조작 길은 없습니다(그런 길을 만들지 않는 것이 이 설계의 약속입니다).
+- 중계는 **보관·전달만** 합니다. 조작 길은 **실거래 켜기/끄기(`POST /api/gems/control`) 하나**뿐이고(4-4), 주문·출금·계좌 제어·키움 호출 길은 없습니다(그런 길을 만들지 않는 것이 이 설계의 약속입니다).
 
 ## 6. 링콩 앱 쪽
 
@@ -336,6 +422,7 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/single-review/2026-12-16/00593
 4. `source.mode`가 `READ_ONLY`인지 확인하고, 조작 버튼은 두지 않습니다.
 5. 새 블록(`searchers.closing_scan`·`search_history.session`·`system.system.live_scan`·`system.system.funnel`)은 `meta.features`에 있는지 보고 그리고, `needs_check`인 블록은 **「자료 확인 필요」**로 표시합니다(`meta.warnings`에 이유가 있습니다).
 6. 날짜별 이력은 `GET /api/gems/scan-days` → `GET /api/gems/scan-log/<날짜>/<묶음>`로 읽고, `authority`가 `"NONE"`인지 확인합니다. 과거 기록은 항상 조회 전용입니다.
+7. **실거래 켜기/끄기**는 `POST /api/gems/control`에 `{"action":"start"|"stop"}`을 `GEMS_CONTROL_TOKEN`(Bearer 또는 `X-Gems-Control-Token`)으로 보내고, 응답 상태코드를 그대로 화면에 반영합니다(2xx = 반영됨, 4xx = 집 PC가 거부, 502/503/504 = 중계·집 PC 연결 문제). 켜짐 상태는 `GET /api/gems/snapshot`의 `system.system.live`로 확인합니다.
 
 ## 7. 문제 해결
 
@@ -353,3 +440,6 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/single-review/2026-12-16/00593
 | `503 gems_upstream_off` | `GEMS_UPSTREAM_URL` 미설정 또는 `http`/`https` 주소가 아님 |
 | `401 gems_single_review_auth` | 단일종목 중계는 전용 열쇠만 받음 — `GEMS_RELAY_TOKEN`·방 주인 열쇠로는 못 들어옴 |
 | `502 gems_upstream_*` / `504 gems_upstream_timeout` | 집 PC 게이트웨이가 꺼졌거나 오류·시간 초과 → PC 게이트웨이와 `GEMS_UPSTREAM_SINGLE_REVIEW_TOKEN` 확인 |
+| `503 gems_control_off` / `gems_control_misconfigured` | `GEMS_CONTROL_TOKEN` 미설정 또는 다른 열쇠와 같은 값 → 전용 열쇠를 따로 넣고 재시작 |
+| `401 gems_control_auth` | 실거래 제어는 전용 열쇠만 받음 — `GEMS_RELAY_TOKEN`·단일종목 열쇠·방 주인 열쇠로는 못 들어옴 |
+| `400 gems_action_invalid` | `action`은 `start`·`stop`만(대소문자 구분). 다른 값은 집 PC로 가지 않음 |
