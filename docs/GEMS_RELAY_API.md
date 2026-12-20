@@ -2,9 +2,9 @@
 
 집 PC가 돌리는 **GEMS**의 현황을 오라클 서버(1GB)에 잠깐 담아 두고, **링콩 앱**과 **태콩**이 「보기만」 하게 하는 중계입니다.
 판단·검색·주문은 집 PC가 하고, 중계는 **보관·전달만** 합니다. 폰에서 Tailscale을 켤 필요가 없고, 주문 권한이 서버 밖으로 나가지 않습니다.
-12-16부터 단일종목 AI 분석 중계(4-3), 12-17부터 **실거래 켜기/끄기** 중계(4-4)가 더해졌습니다 — 둘 다 전용 열쇠로만 들어오고, 오라클이 스스로 판단하는 길은 없습니다.
+12-16부터 단일종목 AI 분석 중계(4-3), 12-17부터 **실거래 켜기/끄기** 중계(4-4), 12-20부터 스냅샷 `meta.gateway`(집 PC 원격 제어 게이트웨이 연결·인증 상태, 4-5)가 더해졌습니다 — 조작 길은 전용 열쇠로만 들어오고, 오라클이 스스로 판단하는 길은 없습니다.
 
-- 코드: `gems-relay.mjs`(보관·합치기·점수), `gems-single-review.mjs`(단일종목 중계), `gems-control.mjs`(실거래 켜기/끄기), `server.mjs`(`/api/gems/*` 길)
+- 코드: `gems-relay.mjs`(보관·합치기·점수), `gems-single-review.mjs`(단일종목 중계), `gems-control.mjs`(실거래 켜기/끄기), `gems-gateway.mjs`(게이트웨이 상태 확인·캐시), `server.mjs`(`/api/gems/*` 길)
 - 저장: `~/.agenttalk/gems-snapshot.json` · `gems-ai-scores.json` · `gems-scan-days.json`(날짜별 검색 이력) (0600)
 - 관련: [GEMS PC와 Android 앱 인수인계](https://github.com/TAEKYEONG0425/gems-quant/blob/main/docs/GEMS_PC_MOBILE_HANDOFF_KO.md)
 
@@ -44,7 +44,7 @@ sudo systemctl daemon-reload && sudo systemctl restart agenttalk
 | 길 | 하는 일 | 누가 |
 |---|---|---|
 | `POST /api/gems/snapshot` | 현황 스냅샷을 올린다(섹션 단위 합치기) | 집 PC(열쇠) · 방 주인 |
-| `GET /api/gems/snapshot` | 전체 현황 + 섹션별 갱신 시각 + 합의 요약 | 링콩 앱 · 태콩(열쇠 또는 방 주인) |
+| `GET /api/gems/snapshot` | 전체 현황 + 섹션별 갱신 시각 + 합의 요약 + `meta.gateway`(4-5) | 링콩 앱 · 태콩(열쇠 또는 방 주인) |
 | `GET /api/gems/snapshot/<섹션>` | 섹션 하나만(`?section=<섹션>`도 같음) | 〃 |
 | `GET /api/gems/section/<섹션>` | 섹션 하나만 | 〃 |
 | `GET /api/gems/sections` | 섹션 목록과 「무엇이 언제 들어왔나」 요약(본문 없음) | 〃 |
@@ -395,6 +395,43 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/control \
 | `gems_control_too_large` | 413 | 본문이 4KB를 넘음 |
 | `gems_upstream_*` / `gems_upstream_timeout` | 502 / 504 | 집 PC 오류·연결 실패 / 시간 초과 |
 
+## 4-5. 게이트웨이 상태 `meta.gateway` (12-20 · 링콩 v4.9.4)
+
+`GET /api/gems/snapshot`(전체 스냅샷)의 `meta.gateway`에 **집 PC 원격 제어 게이트웨이**(`GEMS_UPSTREAM_URL`)의 도달·인증 상태를 싣습니다. 링콩 v4.9.4가 「GEMS 원격 연결 상태」에서 자료 조회 연결(PC → 오라클 업로드)과 따로 표시하는 값입니다.
+
+```json
+"meta": {
+  "gateway": {
+    "reachable": true, "auth_ok": true,
+    "code": null, "error": null,
+    "checkedAt": "2026-12-20T03:40:00.000Z", "lastOkAt": "2026-12-20T03:40:00.000Z"
+  }
+}
+```
+
+- 상태 확인은 집 PC의 `POST /api/v1/swing/control`에 **`start`/`stop`이 아닌 확인용 동작**(`{"action":"__gateway_probe__"}`) 하나를 `Authorization: Bearer <업스트림 열쇠>`로 보내는 방식입니다. 집 PC는 인증이 틀리면 `401`, 인증이 통과하고 동작이 `start`/`stop`이 아니면 `400 INVALID_ACTION`을 돌려주므로 — **실제 켜기/끄기는 보내지 않고** 도달·인증만 가릅니다.
+- 짧은 **시간 초과(기본 2000ms, `GEMS_GATEWAY_TIMEOUT_MS`)** 와 **캐시(기본 20초, `GEMS_GATEWAY_CACHE_MS`)** 를 써서 스냅샷 응답을 늦추지 않습니다. 같은 순간 여러 요청이 와도 왕복은 한 번입니다. `GEMS_GATEWAY_CACHE_MS=0`이면 캐시하지 않습니다.
+- `POST /api/gems/control`의 실제 결과도 바로 반영합니다(성공 → 정상·`lastOkAt` 갱신, 업스트림 401/403 → `auth_ok:false`, 시간 초과·연결 실패 → `reachable:false`).
+- 확인에 실패해도 스냅샷은 **200**이며 기존 섹션 본문은 그대로입니다. 열쇠와 `GEMS_UPSTREAM_URL`은 응답·로그에 싣지 않습니다.
+
+| 필드 | 값 | 뜻 |
+|---|---|---|
+| `reachable` | `true` \| `false` \| `null` | 집 PC 게이트웨이에 닿았는가. `false` = 연결 실패·시간 초과·미설정 |
+| `auth_ok` | `true` \| `false` \| `null` | 업스트림 열쇠 인증이 통과했는가. `null` = 확인 못 함(도달 불가·5xx·미설정) |
+| `code` | 문자열 \| `null` | 정상이면 `null`. `unconfigured`(주소 미설정) · `gems_upstream_unreachable` · `gems_upstream_timeout` · `gems_upstream_auth` · `gems_upstream_error` · `gems_upstream_not_found` · `gems_upstream_method` · `gems_upstream_redirect` |
+| `error` | 문자열 \| `null` | 사람이 읽는 실패 사유(열쇠·주소 없음) |
+| `checkedAt` | ISO8601 \| `null` | 이 상태를 마지막으로 확인한 시각(캐시면 그 확인 시각) |
+| `lastOkAt` | ISO8601 \| `null` | 마지막으로 「닿았고 인증도 통과」했던 시각(이후 실패가 와도 유지) |
+
+| 코드 | `reachable` | `auth_ok` | 뜻 |
+|---|---|---|---|
+| (정상) | `true` | `true` | 2xx 또는 400 `INVALID_ACTION` — 닿았고 인증 통과 |
+| `gems_upstream_auth` | `true` | `false` | 집 PC가 401/403/407 — 업스트림 열쇠 확인 |
+| `gems_upstream_unreachable` | `false` | `null` | 연결 실패 |
+| `gems_upstream_timeout` | `false` | `null` | 짧은 시간 초과 안에 응답 없음 |
+| `gems_upstream_error` | `true` | `null` | 집 PC 5xx·408·429 등 |
+| `unconfigured` | `false` | `null` | `GEMS_UPSTREAM_URL` 미설정 또는 형식 오류 |
+
 ## 5. 상한과 안전
 
 | 항목 | 값 | 이유 |
@@ -423,6 +460,7 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/control \
 5. 새 블록(`searchers.closing_scan`·`search_history.session`·`system.system.live_scan`·`system.system.funnel`)은 `meta.features`에 있는지 보고 그리고, `needs_check`인 블록은 **「자료 확인 필요」**로 표시합니다(`meta.warnings`에 이유가 있습니다).
 6. 날짜별 이력은 `GET /api/gems/scan-days` → `GET /api/gems/scan-log/<날짜>/<묶음>`로 읽고, `authority`가 `"NONE"`인지 확인합니다. 과거 기록은 항상 조회 전용입니다.
 7. **실거래 켜기/끄기**는 `POST /api/gems/control`에 `{"action":"start"|"stop"}`을 `GEMS_CONTROL_TOKEN`(Bearer 또는 `X-Gems-Control-Token`)으로 보내고, 응답 상태코드를 그대로 화면에 반영합니다(2xx = 반영됨, 4xx = 집 PC가 거부, 502/503/504 = 중계·집 PC 연결 문제). 켜짐 상태는 `GET /api/gems/snapshot`의 `system.system.live`로 확인합니다.
+8. **원격 제어 게이트웨이 연결 상태**는 `GET /api/gems/snapshot`의 `meta.gateway`로 읽습니다(4-5). `reachable:false`면 앱은 실거래를 `꺼짐`으로 지어내지 않고 「연결 끊김 · 상태 확인 필요」로 표시합니다. `null`은 미확인입니다.
 
 ## 7. 문제 해결
 
@@ -443,3 +481,5 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/control \
 | `503 gems_control_off` / `gems_control_misconfigured` | `GEMS_CONTROL_TOKEN` 미설정 또는 다른 열쇠와 같은 값 → 전용 열쇠를 따로 넣고 재시작 |
 | `401 gems_control_auth` | 실거래 제어는 전용 열쇠만 받음 — `GEMS_RELAY_TOKEN`·단일종목 열쇠·방 주인 열쇠로는 못 들어옴 |
 | `400 gems_action_invalid` | `action`은 `start`·`stop`만(대소문자 구분). 다른 값은 집 PC로 가지 않음 |
+| `meta.gateway.reachable:false` (`unconfigured`) | 오라클에 `GEMS_UPSTREAM_URL`이 없음 → 주소를 넣고 재시작 |
+| `meta.gateway.auth_ok:false` (`gems_upstream_auth`) | 업스트림 열쇠가 집 PC와 다름 → `GEMS_UPSTREAM_CONTROL_TOKEN` 또는 `GEMS_CONTROL_TOKEN` 확인 |

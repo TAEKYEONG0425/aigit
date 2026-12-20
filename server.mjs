@@ -22,6 +22,7 @@ import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10)
 import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION, RELAY_FEATURES as GEMS_FEATURES } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
 import { createSingleReviewProxy, MAX_REQUEST_BYTES as GEMS_SINGLE_REVIEW_MAX_BODY } from './gems-single-review.mjs'   // GEMS 단일종목 AI 분석 중계(12-16): 전용 열쇠로 PC 사설 게이트웨이에 중계만
 import { createControlProxy, MAX_REQUEST_BYTES as GEMS_CONTROL_MAX_BODY } from './gems-control.mjs'   // GEMS 실거래 켜기/끄기 중계(12-17): 전용 열쇠로 PC에 start/stop만 중계
+import { createGatewayProbe } from './gems-gateway.mjs'   // GEMS 게이트웨이 상태(12-20): 스냅샷 meta.gateway — 짧은 시간 초과·캐시로 PC 도달·인증 상태만 알린다
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -85,6 +86,14 @@ const GEMS_CONTROL = createControlProxy({
   otherTokens: [GEMS_TOKEN, String(process.env.GEMS_SINGLE_REVIEW_TOKEN || '').trim(), OWNER, PLUG],
 })
 if (!GEMS_CONTROL.on) console.log(`GEMS 실거래 제어 중계 꺼짐: ${GEMS_CONTROL.offCode}`)
+// GEMS 게이트웨이 상태(12-20): 링콩 v4.9.4가 GET /api/gems/snapshot 의 meta.gateway 로 읽는다.
+// 집 PC 주소·열쇠는 응답에 싣지 않고, 짧은 시간 초과·캐시로 스냅샷 응답을 늦추지 않는다.
+const GEMS_GATEWAY = createGatewayProbe({
+  upstreamUrl: process.env.GEMS_UPSTREAM_URL,
+  upstreamToken: String(process.env.GEMS_UPSTREAM_CONTROL_TOKEN || '').trim() || String(process.env.GEMS_CONTROL_TOKEN || '').trim(),
+  timeoutMs: /^\d+$/.test(String(process.env.GEMS_GATEWAY_TIMEOUT_MS ?? '')) ? Number(process.env.GEMS_GATEWAY_TIMEOUT_MS) : undefined,
+  cacheTtlMs: /^\d+$/.test(String(process.env.GEMS_GATEWAY_CACHE_MS ?? '')) ? Number(process.env.GEMS_GATEWAY_CACHE_MS) : undefined,
+})
 function run(cmd, args, input, ms) {
   return new Promise((ok) => {
     const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(ANTHROPIC_|CLAUDE)/.test(k)) delete env[k]
@@ -500,9 +509,13 @@ http.createServer(async (q, s) => {
         if (!GEMS_CONTROL.validAction(action)) return send({ ok: false, code: 'gems_action_invalid', error: '동작은 "start" 또는 "stop"만 됩니다' }, 400)
         try {
           const out = await GEMS_CONTROL.forward({ action })
+          try { GEMS_GATEWAY.observeControl({ ok: true }) } catch {}   // 실제 제어 결과를 meta.gateway 에도 반영
           return send(out.json, out.status)
         } catch (e) {
-          if (e && e.status) return send({ ok: false, code: e.code || 'gems_upstream_error', error: String(e.message || '').slice(0, 200) }, e.status)
+          if (e && e.status) {
+            try { GEMS_GATEWAY.observeControl({ ok: false, code: e.code || null, error: String(e.message || '').slice(0, 200), status: e.status }) } catch {}
+            return send({ ok: false, code: e.code || 'gems_upstream_error', error: String(e.message || '').slice(0, 200) }, e.status)
+          }
           throw e
         }
       }
@@ -537,7 +550,13 @@ http.createServer(async (q, s) => {
       if (act === 'snapshot' && q.method === 'POST') return send(GEMS.push(await readBodyLimited(q, GEMS.limits.maxSnapshot)))
       if (act === 'snapshot' && q.method === 'GET') {
         const one = seg[3] || qs.section
-        return send(one ? GEMS.section(decodeURIComponent(one)) : GEMS.snapshot())
+        if (one) return send(GEMS.section(decodeURIComponent(one)))
+        const snap = GEMS.snapshot()
+        // 링콩 v4.9.4: 집 PC 원격 제어 게이트웨이의 도달·인증 상태. 확인에 실패해도 스냅샷 본문은 그대로 내려간다.
+        try { snap.meta.gateway = await GEMS_GATEWAY.check() } catch {
+          snap.meta.gateway = { reachable: false, auth_ok: null, code: 'gems_upstream_error', error: '게이트웨이 상태를 확인하지 못했습니다', checkedAt: new Date().toISOString(), lastOkAt: null }
+        }
+        return send(snap)
       }
       if (act === 'section' && q.method === 'GET') return send(GEMS.section(decodeURIComponent(seg[3] || '')))
       if (act === 'ai-scores' && q.method === 'POST') return send(GEMS.pushScores(await readBodyLimited(q, GEMS.limits.maxScores)))
