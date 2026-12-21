@@ -90,22 +90,51 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .scroll{flex:1;min-height:0;overflow:auto;padding:14px 16px 18px;display:flex;flex-direction:column;gap:14px;scrollbar-width:thin;scrollbar-color:#2c3858 transparent}
 .scroll::-webkit-scrollbar{width:8px;height:8px}.scroll::-webkit-scrollbar-thumb{background:#2c3858;border-radius:4px}
 
-/* ── 오피스 장면 ── */
+/* ── 오피스 장면(카이로소프트풍 16비트 아이소메트릭 픽셀 아트) ── */
 .office-card{position:relative;border-radius:18px;overflow:hidden;border:1px solid rgba(190,208,244,.13);background:#0b1222;box-shadow:0 14px 36px rgba(0,0,0,.4);flex:none}
-.scene{position:relative;width:100%;aspect-ratio:1000/400;background:#0b1222}
-.scene-svg{position:absolute;inset:0}
-.scene-svg svg{display:block;width:100%;height:100%}
-.bubbles,.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.bubble{position:absolute;transform:translate(-50%,-100%);background:#f8fafc;color:#0f172a;border-radius:13px;padding:5px 9px;font-size:11.5px;font-weight:700;line-height:1.35;max-width:146px;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.42);animation:pop .22s ease-out}
-.bubble::after{content:'';position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-top-color:#f8fafc;border-bottom:0}
+.scene{position:relative;width:100%;aspect-ratio:1000/400;background:#0b1222;overflow:hidden}
+.tier-badge{position:absolute;left:8px;top:7px;z-index:3;display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 6px;border-radius:4px;background:rgba(26,17,10,.8);border:1px solid rgba(255,222,166,.4);color:#fff3d6;font-size:10px;font-weight:800;letter-spacing:.02em;pointer-events:none;box-shadow:1px 1px 0 rgba(0,0,0,.45);line-height:1.5}
+.tier-badge i{width:6px;height:6px;border-radius:1px;background:#ffb01f;box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block}
+.tier-badge small{font-size:9.5px;font-weight:700;color:#f0d9a8;opacity:.85}
+/* 장면은 항상 1000×400 좌표(%로 배치)로 두고, 임베드처럼 상자가 낮으면 위아래를 잘라 맞춘다 */
+.scene-stage{position:absolute;left:0;top:50%;width:100%;aspect-ratio:1000/400;transform:translateY(-50%)}
+.scene-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none;-webkit-user-drag:none;image-rendering:pixelated}
+.sprites,.bubbles,.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.actor{position:absolute;transform:translate(-50%,-100%);pointer-events:none;will-change:transform}
+.actor .bob{position:relative;height:100%;width:max-content;transform-origin:50% 100%}
+.actor img{display:block;position:relative;height:100%;width:auto;user-select:none;-webkit-user-drag:none;transform-origin:50% 100%;image-rendering:pixelated;filter:drop-shadow(2px 2px 0 rgba(0,0,0,.32))}
+.actor.flip img{transform:scaleX(-1)}
+/* 작업 중인 멤버 뒤로 타오르는 불꽃 아우라(카이로소프트 번링 이펙트) */
+.actor .aura{display:none;position:absolute;left:50%;bottom:-8%;height:112%;aspect-ratio:24/26;transform:translateX(-50%);background:url('/assets/office/fire-aura.png') 0 0/400% 100% no-repeat;image-rendering:pixelated;pointer-events:none;animation:fireFrames .56s linear infinite;filter:drop-shadow(0 0 6px rgba(255,150,40,.65))}
+.actor.st-working .aura{display:block}
+/* 4프레임 스프라이트 시트를 한 칸씩 끊어 보여 준다(배경 위치 %는 정렬 비율이라 33.333%씩) */
+@keyframes fireFrames{0%,24.99%{background-position:0% 0}25%,49.99%{background-position:33.333% 0}50%,74.99%{background-position:66.667% 0}75%,100%{background-position:100% 0}}
+.actor.st-working .bob{animation:workBob .52s steps(2,end) infinite}
+.actor.st-delivering .bob{animation:walk .46s steps(2,end) infinite}
+.actor.st-presenting .bob{animation:presentBob .72s steps(2,end) infinite}
+.actor.st-waiting .bob{animation:waitBob 1.5s steps(2,end) infinite}
+.actor.st-resting .bob{animation:breathe 1.9s steps(2,end) infinite}
+@keyframes workBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes walk{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes presentBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes waitBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(1.5px)}}
+.actor .zzz{position:absolute;right:-8%;top:-16%;display:flex;align-items:flex-end;gap:1px;color:#fff8e2;font-weight:900;line-height:1;pointer-events:none;text-shadow:1px 0 0 #3b2614,-1px 0 0 #3b2614,0 1px 0 #3b2614,0 -1px 0 #3b2614,1px 1px 0 #3b2614,-1px 1px 0 #3b2614,1px -1px 0 #3b2614,-1px -1px 0 #3b2614}
+.actor .zzz i{font-style:normal;font-size:11px;opacity:.45;animation:zzzFloat 2.4s steps(3,end) infinite}
+.actor .zzz i:nth-child(2){font-size:14px;animation-delay:.35s}
+.actor .zzz i:nth-child(3){font-size:18px;animation-delay:.7s}
+@keyframes zzzFloat{0%{transform:translateY(3px);opacity:.15}45%{opacity:1}100%{transform:translateY(-7px);opacity:.2}}
+.bubble{position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:3px;background:#fffbe9;color:#2b1d10;border:2px solid #3b2614;border-radius:3px;padding:3px 8px;font-size:11.5px;font-weight:800;line-height:1.3;max-width:156px;text-align:center;box-shadow:2px 2px 0 rgba(0,0,0,.35);animation:pop .18s steps(2,end)}
+.bubble::after{content:'';position:absolute;left:50%;bottom:-5px;width:7px;height:7px;margin-left:-4px;background:#fffbe9;border-right:2px solid #3b2614;border-bottom:2px solid #3b2614;transform:rotate(45deg)}
+.bubble .bulb{flex:none;width:11px;height:12px;image-rendering:pixelated;display:block}
 .bubble.long{font-size:10.5px}
-@keyframes pop{from{opacity:0;transform:translate(-50%,-88%) scale(.92)}to{opacity:1;transform:translate(-50%,-100%) scale(1)}}
-.tag{position:absolute;transform:translate(-50%,0);display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;background:rgba(8,13,26,.78);border:1px solid rgba(180,200,240,.2);color:#e6ecfb;font-size:10.5px;font-weight:700;white-space:nowrap;backdrop-filter:blur(3px)}
-.tag i{width:5px;height:5px;border-radius:50%;display:block}
-.tag.working{border-color:rgba(255,154,60,.55)}
-.tag.delivering{border-color:rgba(110,168,254,.6)}
-.tag.presenting{border-color:rgba(245,179,1,.55)}
-.tag.resting{opacity:.62}
+@keyframes pop{from{opacity:0;transform:translate(-50%,-88%) scale(.9)}to{opacity:1;transform:translate(-50%,-100%) scale(1)}}
+.tag{position:absolute;transform:translate(-50%,0);display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:3px;background:rgba(26,17,10,.84);border:1px solid rgba(255,222,166,.32);color:#fff3d6;font-size:10.5px;font-weight:800;white-space:nowrap;box-shadow:1px 1px 0 rgba(0,0,0,.4)}
+.tag i{width:5px;height:5px;border-radius:1px;display:block}
+.tag.working{border-color:rgba(255,150,60,.85)}
+.tag.delivering{border-color:rgba(120,190,255,.85)}
+.tag.presenting{border-color:rgba(255,210,80,.85)}
+.tag.resting{opacity:.66}
 .scene-msg{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;padding:20px;text-align:center;background:rgba(7,12,24,.82);backdrop-filter:blur(3px);color:var(--mut);font-size:12.5px;line-height:1.6}
 .scene-msg b{color:var(--fg);font-size:14px}
 .scene-msg .btn{height:32px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);color:var(--fg);font-size:12px;font-weight:600;display:inline-flex;align-items:center}
@@ -119,24 +148,6 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .mstrip .mc.presenting{border-color:rgba(245,179,1,.5)}
 .mstrip .mc.resting small{opacity:.7}
 
-/* SVG 인물·소품 애니메이션(바깥 <g>의 transform 속성과 겹치지 않게 안쪽 .pn만 움직인다) */
-.person .pn{transform-box:fill-box;transform-origin:center bottom}
-.person .pn.working{animation:workBob 2.2s ease-in-out infinite}
-.person .pn.delivering{animation:walk .62s ease-in-out infinite}
-.person .pn.presenting{animation:presentBob 2.6s ease-in-out infinite}
-.person .pn.waiting{animation:waitSway 3.4s ease-in-out infinite}
-.person .pn.resting{animation:breathe 3.2s ease-in-out infinite}
-@keyframes workBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}
-@keyframes walk{0%,100%{transform:translateY(0) rotate(-1.6deg)}50%{transform:translateY(-4px) rotate(1.6deg)}}
-@keyframes presentBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.8px)}}
-@keyframes waitSway{0%,100%{transform:rotate(0)}50%{transform:rotate(1.1deg)}}
-@keyframes breathe{0%,100%{opacity:1}50%{opacity:.86}}
-.desk .lamp circle{animation:glow 2.8s ease-in-out infinite}
-@keyframes glow{0%,100%{opacity:.75}50%{opacity:1}}
-.zzz{animation:zzzFloat 2.8s ease-in-out infinite}
-@keyframes zzzFloat{0%,100%{transform:translateY(0);opacity:.35}50%{transform:translateY(-3px);opacity:.85}}
-.twinkle{animation:tw 3.6s ease-in-out infinite}
-@keyframes tw{0%,100%{opacity:.75}50%{opacity:.35}}
 
 /* ── 파이프라인 ── */
 .pipe-wrap{position:relative;border-radius:18px;border:1px solid rgba(180,200,240,.12);background:linear-gradient(180deg,#121b31 0%,#0d1527 100%);padding:12px 14px 20px;flex:none;box-shadow:0 10px 28px rgba(0,0,0,.28)}
@@ -211,11 +222,13 @@ html.embed main{height:auto;min-height:0;display:block}
 html.embed .scroll{overflow:visible;padding:0;gap:0;display:block}
 html.embed .office-card{border-radius:12px 12px 0 0;border:0;box-shadow:none;background:#0b1222;border-bottom:1px solid rgba(255,255,255,.08)}
 html.embed .scene{aspect-ratio:1000/365;overflow:hidden}
-html.embed .scene-svg svg{height:auto;position:absolute;top:50%;left:0;transform:translateY(-50%)}
+html.embed .actor .zzz i{font-size:8px}html.embed .actor .zzz i:nth-child(2){font-size:10px}html.embed .actor .zzz i:nth-child(3){font-size:13px}
 html.embed .ebadge{display:inline-flex}
+html.embed .tier-badge{display:none!important}
 html.embed .scene-msg{font-size:11px;padding:12px;gap:5px}
-html.embed .bubble{font-size:8.5px;max-width:92px;padding:2px 5px;border-radius:8px;line-height:1.3}
-html.embed .bubble::after{border-width:4px;bottom:-4px;margin-left:-4px}
+html.embed .bubble{font-size:8.5px;max-width:96px;padding:1px 4px;border-width:1.5px;line-height:1.25}
+html.embed .bubble::after{width:5px;height:5px;bottom:-4px;margin-left:-3px;border-right-width:1.5px;border-bottom-width:1.5px}
+html.embed .bubble .bulb{width:8px;height:9px}
 html.embed .pipe-wrap{border-radius:0 0 12px 12px;border:0;box-shadow:none;padding:6px 6px 7px;background:linear-gradient(180deg,#101a2f,#0c1425)}
 html.embed .rev-svg{display:none}
 /* 임베드용 압축 흐름도: 지시→금콩 팀장→병렬 작업자(진행 중 카드+상태 요약)→검토→최종본 */
@@ -340,9 +353,13 @@ html.embed .rev-svg{display:none}
     <div class="scroll" id="scroll">
       <section class="office-card" aria-label="AI 오피스 장면">
         <div class="scene" id="scene">
-          <div class="scene-svg" id="sceneSvg"></div>
-          <div class="bubbles" id="bubbles"></div>
-          <div class="tags" id="tags"></div>
+          <div class="scene-stage" id="sceneStage">
+            <img class="scene-bg" id="sceneBg" src="/assets/office/office-bg.png" alt="" draggable="false">
+            <div class="sprites" id="sprites"></div>
+            <div class="bubbles" id="bubbles"></div>
+            <div class="tags" id="tags"></div>
+          </div>
+          <span class="tier-badge" id="tierBadge" hidden><i></i><b id="tierTxt"></b><small id="tierNum"></small></span>
           <div class="ebadge"><i></i>AI 오피스</div>
           <div class="scene-msg" id="sceneMsg" hidden></div>
         </div>
@@ -402,236 +419,145 @@ function setMsg(html) {
   m.innerHTML = html; m.hidden = false
 }
 
-// ── 장면(SVG) 색·좌표 ─────────────────────────────────────────────────
-const SLOTS = {
-  working: [{ x: 84, y: 340, s: .9 }, { x: 186, y: 340, s: .9 }, { x: 288, y: 340, s: .9 }],
-  delivering: [{ x: 348, y: 336, s: .88 }, { x: 376, y: 336, s: .76 }],
-  presenting: [{ x: 522, y: 336, s: .94 }, { x: 464, y: 336, s: .82 }],
-  waiting: [{ x: 614, y: 330, s: .78 }, { x: 652, y: 330, s: .78 }, { x: 690, y: 330, s: .78 }, { x: 728, y: 330, s: .78 }],
-  resting: [{ x: 826, y: 284, s: .64, lying: true }, { x: 908, y: 284, s: .64, lying: true }, { x: 986, y: 284, s: .64, lying: true }, { x: 750, y: 352, s: .64 }, { x: 990, y: 352, s: .6 }, { x: 566, y: 352, s: .62 }, { x: 652, y: 332, s: .7 }],
+// ── 장면(카이로소프트풍 16비트 아이소메트릭 픽셀 아트) — 1000×400 좌표 ──
+// 단톡방 활성 인원에 따라 방 크기가 바뀐다: 1~4명 소형 스튜디오 · 5~8명 중형 오피스 · 9명+ 대형 본사
+const SCENE_URL = '/assets/office/'
+const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung'])
+const spriteUrl = (id) => SCENE_URL + 'char-' + (SPRITE_IDS.has(id) ? id : 'kong') + '.png'
+const OFFICE_TIERS = {
+  small: {
+    label: '소형 스튜디오', bg: 'office-bg-small.png',
+    slots: {
+      // 책상 4개(작은 스튜디오)
+      working: [{ x: 418, y: 232, h: 90 }, { x: 292, y: 305, h: 90 }, { x: 572, y: 314, h: 90 }, { x: 443, y: 382, h: 88 }],
+      delivering: [{ x: 348, y: 222, h: 88 }, { x: 636, y: 270, h: 88, flip: true }, { x: 612, y: 344, h: 82, flip: true }],
+      // 작은 칠판
+      presenting: [{ x: 470, y: 178, h: 90 }, { x: 606, y: 182, h: 88, flip: true }, { x: 602, y: 214, h: 84, flip: true }],
+      // 작은 소파·커피 테이블 앞
+      waiting: [{ x: 655, y: 292, h: 86 }, { x: 800, y: 304, h: 86 }, { x: 606, y: 342, h: 84 }, { x: 520, y: 350, h: 82 }],
+      resting: [{ x: 800, y: 258, h: 74, sleep: true, tagY: 282 }, { x: 610, y: 366, h: 62, sleep: true, tagY: 370 }, { x: 712, y: 374, h: 58, sleep: true, flip: true, tagY: 376 }, { x: 540, y: 330, h: 58, sleep: true, flip: true, tagY: 340 }],
+    },
+  },
+  medium: {
+    label: '중형 오피스', bg: 'office-bg.png',
+    slots: {
+      // 개발 책상 존(왼쪽·가운데) — 책상 의자 자리
+      working: [
+        { x: 372, y: 212, h: 90 }, { x: 496, y: 276, h: 90 }, { x: 258, y: 250, h: 90 }, { x: 402, y: 322, h: 90 },
+        { x: 154, y: 312, h: 90 }, { x: 302, y: 378, h: 88 }, { x: 508, y: 378, h: 86 },
+      ],
+      // 결과를 들고 다니는 통로(책상 ↔ 칠판·휴게존)
+      delivering: [{ x: 462, y: 206, h: 88 }, { x: 648, y: 262, h: 88, flip: true }, { x: 668, y: 240, h: 84, flip: true }],
+      // 팀장 칠판·발표대 존(위쪽 가운데)
+      presenting: [{ x: 552, y: 192, h: 92 }, { x: 630, y: 196, h: 88, flip: true }, { x: 676, y: 228, h: 84, flip: true }],
+      // 대기 — 휴게 라운지 앞 통로
+      waiting: [{ x: 696, y: 318, h: 88 }, { x: 640, y: 372, h: 84 }, { x: 706, y: 222, h: 86 }, { x: 662, y: 374, h: 82 }],
+      // 휴식 — 소파 위 + 휴게존 바닥에서 낮잠
+      resting: [
+        { x: 792, y: 286, h: 76, sleep: true, tagY: 308 }, { x: 884, y: 340, h: 66, sleep: true, flip: true, tagY: 352 },
+        { x: 700, y: 352, h: 62, sleep: true, tagY: 356 }, { x: 694, y: 232, h: 60, sleep: true, flip: true, tagY: 240 },
+      ],
+    },
+  },
+  large: {
+    label: '대형 본사', bg: 'office-bg-large.png',
+    slots: {
+      // 12개 책상·회의실·서버실이 있는 확장 본사
+      working: [
+        { x: 305, y: 170, h: 88 }, { x: 205, y: 220, h: 88 }, { x: 465, y: 248, h: 88 }, { x: 268, y: 286, h: 88 },
+        { x: 560, y: 308, h: 88 }, { x: 402, y: 310, h: 88 }, { x: 155, y: 264, h: 88 }, { x: 335, y: 230, h: 88 },
+        { x: 522, y: 322, h: 88 }, { x: 198, y: 328, h: 88 }, { x: 328, y: 348, h: 88 }, { x: 448, y: 366, h: 88 },
+        { x: 360, y: 380, h: 84 },
+      ],
+      delivering: [{ x: 555, y: 236, h: 88 }, { x: 645, y: 335, h: 88, flip: true }, { x: 498, y: 226, h: 84, flip: true }],
+      // 위쪽 칠판·회의실 발표 존
+      presenting: [{ x: 482, y: 142, h: 88 }, { x: 560, y: 232, h: 86 }, { x: 650, y: 228, h: 84, flip: true }],
+      // 오른쪽 확장 라운지
+      waiting: [{ x: 705, y: 305, h: 86 }, { x: 690, y: 360, h: 84 }, { x: 890, y: 372, h: 82 }, { x: 650, y: 258, h: 84 }],
+      resting: [
+        { x: 772, y: 240, h: 62, sleep: true, tagY: 262 }, { x: 884, y: 322, h: 66, sleep: true, flip: true, tagY: 346 },
+        { x: 760, y: 300, h: 58, sleep: true, tagY: 322 }, { x: 660, y: 320, h: 60, sleep: true, tagY: 326 },
+      ],
+    },
+  },
 }
 const STATUS_FALLBACK = 'resting'
-const ACC = {
-  gpt: '<path d="M-16 -121 q16 -11 32 0 v6 q-16 -8 -32 0z" fill="#10a37f"/>',
-  gemini: '<path d="M15 -122 l2.6 5 5 2.6 -5 2.6 -2.6 5 -2.6 -5 -5 -2.6 5 -2.6z" fill="#9ec1ff"/>',
-  geumkong: '<path d="M-11 -122 l4 -8 l7 5 l7 -5 l4 8z" fill="#f5b301" stroke="#b98200" stroke-width="1" stroke-linejoin="round"/>',
-  taekong: '<g fill="none" stroke="#262b40" stroke-width="1.7"><circle cx="-7.5" cy="-99" r="5.2"/><circle cx="7.5" cy="-99" r="5.2"/><path d="M-2.3 -99 h4.6"/></g>',
-  gyulkong: '<circle cx="15" cy="-116" r="4" fill="#ffb347"/>',
-  kong: '<g fill="#7bc96f"><path d="M0 -124 q-8 -11 -14 -6 q4 8 14 6z"/><path d="M0 -124 q8 -11 14 -6 q-4 8 -14 6z"/></g>',
-  kung: '<path d="M-22 -106 q22 -11 44 0" stroke="#c084fc" stroke-width="4" fill="none" stroke-linecap="round"/>',
+function officePeopleCount(view) {
+  const p = view?.room?.people
+  if (typeof p === 'number' && Number.isFinite(p)) return p
+  return (view?.members || []).length
 }
-function shade(hex, f) {
-  const n = parseInt(hex.slice(1), 16); let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255
-  const t = f < 0 ? 0 : 255, p = Math.abs(f)
-  r = Math.round((t - r) * p + r); g = Math.round((t - g) * p + g); b = Math.round((t - b) * p + b)
-  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)
+function officeTierKey(view) {
+  const t = view?.room?.tier
+  if (t && OFFICE_TIERS[t]) return t
+  const n = officePeopleCount(view)
+  return n <= 4 ? 'small' : n <= 8 ? 'medium' : 'large'
 }
-const CITY = (() => {
-  let seed = 20261222, out = ''
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
-  for (let x = -8; x < 1006;) {
-    const w = 22 + rnd() * 42, h = 44 + rnd() * 116, y = 214 - h
-    out += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${(h + 6).toFixed(1)}" fill="${['#0c1732', '#101d3d', '#0a142b', '#132247'][Math.floor(rnd() * 4)]}"/>`
-    for (let wy = y + 8; wy < 202; wy += 12) for (let wx = x + 5; wx < x + w - 5; wx += 9) {
-      if (rnd() > .7) out += `<rect x="${wx.toFixed(1)}" y="${wy.toFixed(1)}" width="4" height="5" fill="${rnd() > .4 ? '#ffd27f' : '#8fc4ff'}" opacity="${(.3 + rnd() * .55).toFixed(2)}"/>`
-    }
-    x += w + 3 + rnd() * 8
-  }
-  return out
-})()
-const ROOM_BG = `
-  <rect x="0" y="0" width="1000" height="400" fill="url(#wallGrad)"/>
-  <g clip-path="url(#winClip)">
-    <rect x="14" y="16" width="972" height="200" fill="url(#skyGrad)"/>
-    <circle cx="892" cy="52" r="17" fill="#f2e6c8" opacity=".88"/>
-    <circle cx="900" cy="46" r="15" fill="#0e1a37"/>
-    ${CITY}
-    <rect x="14" y="16" width="972" height="200" fill="url(#winSheen)"/>
-  </g>
-  <g fill="none" stroke="#1d2740" stroke-width="9">
-    <rect x="14" y="16" width="972" height="200" rx="5"/>
-    <path d="M250 16v200M500 16v200M750 16v200"/>
-  </g>
-  <path d="M14 24 L986 24" stroke="#5f729c" stroke-opacity=".22" stroke-width="2"/>
-  <rect x="0" y="214" width="1000" height="9" fill="#232c47"/>
-  <rect x="0" y="223" width="1000" height="177" fill="url(#floorGrad)"/>
-  <path d="M0 250 L1000 216 M0 300 L1000 236 M0 360 L1000 280" stroke="#ffffff" stroke-opacity=".035" stroke-width="1"/>
-  <ellipse cx="520" cy="348" rx="250" ry="38" fill="#ffffff" opacity=".022"/>
-  <ellipse cx="880" cy="360" rx="120" ry="24" fill="#ffcf7a" opacity=".06"/>
-`
-const FURNITURE = `
-  <!-- 칠판 -->
-  <g>
-    <path d="M416 222 L402 302 M582 222 L596 302" stroke="#5a3d29" stroke-width="6" stroke-linecap="round"/>
-    <path d="M430 260 h140" stroke="#6e4a30" stroke-width="4" stroke-linecap="round"/>
-    <rect x="390" y="72" width="220" height="152" rx="8" fill="#6e4a30"/>
-    <rect x="399" y="81" width="202" height="134" rx="4" fill="url(#boardGrad)"/>
-    <g stroke="#dfe8e2" stroke-width="1.8" stroke-linecap="round" opacity=".62" fill="none">
-      <circle cx="421" cy="108" r="3.6"/><path d="M436 108 h118"/>
-      <circle cx="421" cy="134" r="3.6"/><path d="M436 134 h88"/>
-      <circle cx="421" cy="160" r="3.6"/><path d="M436 160 h64"/>
-      <path d="M432 186 h48" opacity=".5"/>
-    </g>
-    <rect x="472" y="220" width="56" height="6" rx="2" fill="#8a5c3a"/>
-  </g>
-  <!-- 대기 의자 4개 -->
-  ${[614, 652, 690, 728].map((x) => `
-  <g>
-    <rect x="${x - 11}" y="270" width="22" height="38" rx="6" fill="#5f402d"/>
-    <rect x="${x - 12}" y="272" width="24" height="8" rx="4" fill="#7a5438"/>
-    <rect x="${x - 12}" y="302" width="24" height="7" rx="2.5" fill="#6b4a33"/>
-    <path d="M${x - 9} 308 v20 M${x + 9} 308 v20" stroke="#3c2a1e" stroke-width="3" stroke-linecap="round"/>
-  </g>`).join('')}
-  <!-- 소파 -->
-  <g>
-    <ellipse cx="866" cy="326" rx="124" ry="12" fill="rgba(0,0,0,.3)"/>
-    <rect x="752" y="236" width="228" height="58" rx="16" fill="url(#sofaGrad)"/>
-    <rect x="742" y="262" width="20" height="60" rx="9" fill="#d3ad8b"/>
-    <rect x="970" y="262" width="20" height="60" rx="9" fill="#d3ad8b"/>
-    <rect x="758" y="282" width="216" height="38" rx="11" fill="#b18d6d"/>
-    <rect x="770" y="246" width="44" height="28" rx="8" fill="#e4c2a0" opacity=".55" transform="rotate(-7 792 260)"/>
-    <rect x="908" y="246" width="44" height="28" rx="8" fill="#c78c7a" opacity=".6" transform="rotate(6 930 260)"/>
-    <path d="M764 320 v12 M968 320 v12" stroke="#5a3d29" stroke-width="5" stroke-linecap="round"/>
-  </g>
-  <!-- 발바닥 쿠션(휴식 자리) -->
-  <ellipse cx="748" cy="356" rx="24" ry="8" fill="#47375c"/>
-  <ellipse cx="988" cy="356" rx="20" ry="7" fill="#47375c"/>
-  <ellipse cx="566" cy="365" rx="26" ry="9" fill="#47375c"/>
-  <ellipse cx="566" cy="362" rx="22" ry="6" fill="#5b4775" opacity=".7"/>
-  <!-- 스탠드 -->
-  <g>
-    <circle cx="958" cy="166" r="62" fill="url(#lampGlow)"/>
-    <path d="M958 152 v86" stroke="#75624a" stroke-width="3.5"/>
-    <ellipse cx="958" cy="240" rx="16" ry="5" fill="#5e4a35"/>
-    <path d="M942 154 h32 l-7 -24 h-18z" fill="#ffd18a"/>
-    <path d="M942 154 h32" stroke="#ffe1ac" stroke-width="2" stroke-linecap="round"/>
-  </g>
-  <!-- 커피 테이블 -->
-  <g>
-    <ellipse cx="866" cy="372" rx="64" ry="16" fill="rgba(0,0,0,.28)"/>
-    <ellipse cx="866" cy="366" rx="62" ry="14" fill="#3b2b21"/>
-    <ellipse cx="866" cy="362" rx="62" ry="13" fill="#5b4231"/>
-    <ellipse cx="866" cy="360" rx="52" ry="9" fill="#ffffff" opacity=".05"/>
-  </g>
-`
-function assignSlots(members) {
+function assignSlots(members, slots) {
+  const S = slots || OFFICE_TIERS.medium.slots
   const by = { working: [], delivering: [], presenting: [], waiting: [], resting: [] }
   for (const m of members || []) (by[m.status] ? by[m.status] : by[STATUS_FALLBACK]).push(m)
   const out = []
   for (const st of Object.keys(by)) {
+    const list = S[st] && S[st].length ? S[st] : OFFICE_TIERS.medium.slots[st]
     by[st].forEach((m, i) => {
-      const base = SLOTS[st][Math.min(i, SLOTS[st].length - 1)]
+      const base = list[Math.min(i, list.length - 1)]
       const slot = { ...base }
-      if (i >= SLOTS[st].length) {
-        slot.x = Math.min(984, Math.max(16, base.x + (i - SLOTS[st].length + 1) * (st === 'working' ? 32 : 20)))
-        slot.s = base.s * .85
+      if (i >= list.length) {   // 자리가 모자라면 옆으로 조금씩 비켜 세운다
+        slot.x = Math.min(972, Math.max(28, base.x + (i - list.length + 1) * 22))
+        slot.h = Math.round(base.h * .88)
       }
       out.push({ m, st, slot, i })
     })
   }
-  return out
+  // 아래(y가 큰) 사람일수록 나중에 그려 앞으로 오게 한다
+  return out.sort((a, b) => a.slot.y - b.slot.y)
 }
-function personMarkup({ m, st, slot }) {
-  const c = m.color || '#6ea8fe', cd = shade(c, -.24), cl = shade(c, .2)
-  const { x, y, s, lying } = slot
-  const INK = '#1d1b29', skin = '#f3c9a5'
-  const eyes = st === 'resting'
-    ? `<path d="M-11 -99 q3.5 3.2 7 0 M4 -99 q3.5 3.2 7 0" stroke="${INK}" stroke-width="2" fill="none" stroke-linecap="round"/>`
-    : `<circle cx="-7.5" cy="-99" r="2.4" fill="${INK}"/><circle cx="7.5" cy="-99" r="2.4" fill="${INK}"/>`
-  const mouth = st === 'delivering'
-    ? `<path d="M-4.5 -90 q4.5 5.5 9 0z" stroke="#7a4a3a" stroke-width="1.6" fill="#fff" stroke-linejoin="round"/>`
-    : st === 'resting' ? `<path d="M-3 -90 q3 2.2 6 0" stroke="#8b5a44" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
-    : `<path d="M-4 -90 q4 4 8 0" stroke="#8b5a44" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
-  const legs = st === 'waiting'
-    ? `<rect x="-15" y="-41" width="30" height="12" rx="6" fill="#2b3552"/><rect x="-13" y="-31" width="9" height="22" rx="4.5" fill="#2b3552"/><rect x="4" y="-31" width="9" height="22" rx="4.5" fill="#2b3552"/><ellipse cx="-8.5" cy="-9" rx="6" ry="3.5" fill="#151a2a"/><ellipse cx="8.5" cy="-9" rx="6" ry="3.5" fill="#151a2a"/>`
-    : `<rect x="-11" y="-36" width="9" height="27" rx="4.5" fill="#2b3552"/><rect x="2" y="-36" width="9" height="27" rx="4.5" fill="#2b3552"/><ellipse cx="-6.5" cy="-8" rx="6" ry="3.5" fill="#151a2a"/><ellipse cx="6.5" cy="-8" rx="6" ry="3.5" fill="#151a2a"/>`
-  const armL = `<rect x="-25" y="-76" width="9" height="31" rx="4.5" fill="${cd}"/>`
-  const armR = st === 'presenting'
-    ? `<path d="M17 -72 Q28 -82 34 -98" stroke="${cd}" stroke-width="9" fill="none" stroke-linecap="round"/><circle cx="35" cy="-100" r="5" fill="${skin}"/>`
-    : st === 'delivering'
-      ? `<path d="M17 -70 Q27 -64 31 -54" stroke="${cd}" stroke-width="9" fill="none" stroke-linecap="round"/>`
-      : `<rect x="16" y="-76" width="9" height="31" rx="4.5" fill="${cd}"/>`
-  const extra = st === 'delivering'
-    ? `<g><rect x="15" y="-64" width="35" height="28" rx="2.5" fill="#8a5c3a"/><rect x="18" y="-61" width="29" height="22" fill="#9fc6ea"/><path d="M18 -39 l9 -12 l8 8 l5 -5 l7 10z" fill="#4a7a63"/><circle cx="42" cy="-55" r="3.4" fill="#ffe08a"/><circle cx="16" cy="-53" r="5" fill="${skin}"/></g>`
-    : st === 'presenting' ? `<line x1="35" y1="-100" x2="43" y2="-115" stroke="#f3f6ff" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>` : ''
-  const zzz = st === 'resting' ? `<g class="zzz" fill="#dfe7ff" font-family="sans-serif" font-weight="700"><text x="14" y="-114" font-size="12">z</text><text x="23" y="-126" font-size="16">z</text></g>` : ''
-  const inner = `
-    <g class="pn ${st}">
-      <ellipse cx="0" cy="-2" rx="24" ry="6" fill="rgba(0,0,0,.34)"/>
-      ${legs}${armL}
-      <path d="M-18 -74 Q-20 -42 -15 -32 L15 -32 Q20 -42 18 -74 Q10 -82 0 -82 Q-10 -82 -18 -74Z" fill="${c}"/>
-      <path d="M-18 -74 Q-9 -66 0 -66 Q9 -66 18 -74 Q10 -82 0 -82 Q-10 -82 -18 -74Z" fill="${cl}" opacity=".7"/>
-      ${armR}
-      <circle cx="0" cy="-100" r="22" fill="${skin}"/>
-      <path d="M-23 -102 Q-25 -128 0 -128 Q25 -128 23 -102 Q18 -115 10 -113 Q2 -121 -8 -113 Q-16 -115 -23 -102Z" fill="${INK}"/>
-      ${eyes}${mouth}
-      <ellipse cx="-13" cy="-92" rx="3.4" ry="2" fill="rgba(240,120,120,.3)"/>
-      <ellipse cx="13" cy="-92" rx="3.4" ry="2" fill="rgba(240,120,120,.3)"/>
-      ${ACC[m.id] || ''}
-      ${extra}${zzz}
-    </g>`
-  const tf = lying ? `translate(${x} ${y}) rotate(-90) scale(${s})` : `translate(${x} ${y}) scale(${s})`
-  let desk = ''
-  if (st === 'working') {
-    const dy = y - 34
-    desk = `<g class="desk">
-      <ellipse cx="${x}" cy="${y + 22}" rx="44" ry="7" fill="rgba(0,0,0,.26)"/>
-      <rect x="${x - 42}" y="${y - 27}" width="6.5" height="45" rx="2" fill="#5b3f2c"/>
-      <rect x="${x + 35.5}" y="${y - 27}" width="6.5" height="45" rx="2" fill="#5b3f2c"/>
-      <rect x="${x - 46}" y="${dy}" width="92" height="9" rx="2.5" fill="#9a6b45"/>
-      <rect x="${x - 46}" y="${dy}" width="92" height="3" rx="1.5" fill="#cf9b6b" opacity=".5"/>
-      <g transform="translate(${x} ${dy})">
-        <rect x="-15" y="-20" width="30" height="19" rx="3" fill="#d8e1f0"/>
-        <rect x="-12" y="-17" width="24" height="13" rx="1.5" fill="#2b3f66"/>
-        <rect x="-18" y="-3" width="36" height="4" rx="1.5" fill="#b8c4da"/>
-      </g>
-      <g class="lamp">
-        <circle cx="${x + 30}" cy="${y - 48}" r="28" fill="url(#lampGlow)"/>
-        <rect x="${x + 27.5}" y="${y - 47}" width="3" height="13" fill="#7b654d"/>
-        <path d="M${x + 20.5} ${y - 46} h17 l-4 -11 h-9z" fill="#ffd18a"/>
-        <ellipse cx="${x + 29}" cy="${dy}" rx="6.5" ry="2" fill="#6b523d"/>
-      </g>
-    </g>`
+function actorHtml({ m, st, slot }) {
+  const src = slot.sleep ? SCENE_URL + 'char-sleep.png' : spriteUrl(m.id)
+  const x = (slot.x / 10).toFixed(2), y = (slot.y / 4).toFixed(2), h = (slot.h / 4).toFixed(2)
+  const cls = `actor st-${st}${slot.sleep ? ' sleeping' : ''}${slot.flip ? ' flip' : ''}`
+  const aura = st === 'working' && !slot.sleep ? '<span class="aura" aria-hidden="true"></span>' : ''
+  const zzz = slot.sleep ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
+  return `<div class="${cls}" data-mid="${esc(m.id)}" style="left:${x}%;top:${y}%;height:${h}%">${aura}<div class="bob"><img src="${src}" alt="" draggable="false"></div>${zzz}</div>`
+}
+const BULB_HTML = '<img class="bulb" src="/assets/office/bulb.png" alt="" draggable="false">'
+let SCENE_TIER = ''
+function applySceneTier(tierKey, tier) {
+  if (SCENE_TIER !== tierKey) {
+    SCENE_TIER = tierKey
+    const bg = $('#sceneBg')
+    if (bg && bg.getAttribute('src') !== SCENE_URL + tier.bg) bg.setAttribute('src', SCENE_URL + tier.bg)
   }
-  const tag = lying
-    ? { x: Math.round(x - 68 * s), y: 333 }
-    : { x: Math.round(x), y: Math.round(y + (st === 'working' ? 26 : 22)) }
-  const bubble = { x: Math.round(x + (st === 'presenting' ? 18 : 0)), y: Math.round(y - 126 * s) }
-  return {
-    svg: `<g class="person ${st}" data-mid="${esc(m.id)}" transform="${tf}">${inner}</g>${desk}`,
-    tag, bubble,
+  if (!EMBED) {
+    const badge = $('#tierBadge')
+    if (badge) {
+      badge.hidden = false
+      $('#tierTxt').textContent = tier.label
+      $('#tierNum').textContent = officePeopleCount(VIEW) + '명'
+      badge.title = `${tier.label} · 방 인원 ${officePeopleCount(VIEW)}명에 맞춘 ${tierKey === 'small' ? '1~4명' : tierKey === 'medium' ? '5~8명' : '9명 이상'} 오피스`
+    }
   }
 }
-const SCENE_DEFS = `
-  <defs>
-    <linearGradient id="wallGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18223c"/><stop offset="1" stop-color="#0d1426"/></linearGradient>
-    <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c1939"/><stop offset="1" stop-color="#1c3159"/></linearGradient>
-    <linearGradient id="winSheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".07"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
-    <linearGradient id="floorGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2739"/><stop offset="1" stop-color="#171a2b"/></linearGradient>
-    <linearGradient id="boardGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b443b"/><stop offset="1" stop-color="#122e29"/></linearGradient>
-    <linearGradient id="sofaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9b797"/><stop offset="1" stop-color="#b89474"/></linearGradient>
-    <radialGradient id="lampGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd58e" stop-opacity=".5"/><stop offset=".55" stop-color="#ffc46a" stop-opacity=".16"/><stop offset="1" stop-color="#ffc46a" stop-opacity="0"/></radialGradient>
-    <clipPath id="winClip"><rect x="14" y="16" width="972" height="200" rx="4"/></clipPath>
-  </defs>`
-
 function renderScene() {
   const members = VIEW?.members || []
-  const placed = assignSlots(members)
-  const parts = placed.map(personMarkup)
-  const scene = `<svg viewBox="0 0 1000 400" role="img" aria-label="AI 오피스 장면">${SCENE_DEFS}${ROOM_BG}${FURNITURE}<g>${parts.map((p) => p.svg).join('')}</g></svg>`
-  $('#sceneSvg').innerHTML = scene
+  const tierKey = officeTierKey(VIEW)
+  const tier = OFFICE_TIERS[tierKey]
+  applySceneTier(tierKey, tier)
+  const placed = assignSlots(members, tier.slots)
+  $('#sprites').innerHTML = placed.map(actorHtml).join('')
   const bubbles = [], tags = []
-  const byId = Object.fromEntries(members.map((m) => [m.id, m]))
-  placed.forEach(({ m, st, slot }, i) => {
-    const p = parts[i]
-    if (byId[m.id]) {
-      const label = `${m.name} · ${STATUS_LABEL[m.status] || m.status}${m.task ? ' · ' + m.task : ''}`
-      const tagX = Math.max(32, Math.min(968, p.tag.x))
-      tags.push(`<span class="tag ${esc(st)}" style="left:${(tagX / 1000 * 100).toFixed(2)}%;top:${(p.tag.y / 400 * 100).toFixed(2)}%" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`)
-      if (m.speech && st !== 'resting') {
-        const long = [...m.speech].length > 26 ? ' long' : ''
-        bubbles.push(`<div class="bubble${long}" style="left:${(p.bubble.x / 1000 * 100).toFixed(2)}%;top:${(p.bubble.y / 400 * 100).toFixed(2)}%">${esc(m.speech)}</div>`)
-      }
+  placed.forEach(({ m, st, slot }) => {
+    const label = `${m.name} · ${STATUS_LABEL[m.status] || m.status}${m.task ? ' · ' + m.task : ''}`
+    const tagX = Math.max(26, Math.min(974, slot.x))
+    const tagY = Math.min(376, slot.tagY ?? (slot.y + 1))
+    tags.push(`<span class="tag ${esc(st)}" style="left:${(tagX / 10).toFixed(2)}%;top:${(tagY / 4).toFixed(2)}%" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`)
+    const speech = String(m.speech || '') || (st === 'delivering' ? '완료!' : '')
+    if (speech && st !== 'resting') {
+      const long = [...speech].length > 24 ? ' long' : ''
+      const bx = Math.max(74, Math.min(926, slot.x + (st === 'delivering' || st === 'presenting' ? 20 : 0)))
+      const by = Math.max(34, slot.y - slot.h - 4)
+      bubbles.push(`<div class="bubble${long}" style="left:${(bx / 10).toFixed(2)}%;top:${(by / 4).toFixed(2)}%">${st === 'delivering' ? BULB_HTML : ''}${esc(speech)}</div>`)
     }
   })
   $('#bubbles').innerHTML = bubbles.join('')

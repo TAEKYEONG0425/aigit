@@ -36,6 +36,22 @@ test('빈 상태: 프로젝트 없음, 7명 모두 휴식, 파이프라인 null'
   assert.equal(v.pipeline, null)
   assert.equal(v.members.length, 7)
   assert.ok(v.members.every((m) => m.status === 'resting' && m.source === 'default' && m.scene === 'sofa'))
+  assert.equal(v.room.people, 0)
+  assert.equal(v.room.tier, 'small')
+})
+
+test('방 크기 단계(12-22): 단톡방 활성 인원 1~4 소형 · 5~8 중형 · 9+ 대형(나간 사람은 빼고 센다)', () => {
+  assert.equal(OFF.officeTier(0), 'small')
+  assert.equal(OFF.officeTier(4), 'small')
+  assert.equal(OFF.officeTier(5), 'medium')
+  assert.equal(OFF.officeTier(7), 'medium')
+  assert.equal(OFF.officeTier(8), 'medium')
+  assert.equal(OFF.officeTier(9), 'large')
+  assert.equal(OFF.officeTier(12), 'large')
+  const people = Array.from({ length: 10 }, (_, i) => ({ id: 'p' + i, name: '사람' + i, state: i < 3 ? 'left' : 'joined' }))
+  const v = OFF.buildOfficeView(OFF.emptyState('abcd1234'), { id: 'abcd1234', topic: '방', people, messages: [] }, { now: 1000 })
+  assert.equal(v.room.people, 7)      // 나간 3명은 세지 않는다
+  assert.equal(v.room.tier, 'medium')
 })
 
 test('지시 명령: 새 프로젝트(지시 완료·금콩 팀장 진행 중·작업자 대기)와 제목 갱신', () => {
@@ -323,6 +339,15 @@ test('HTTP: 오피스 조회·지시 명령·상태 갱신·방 글/권한·화�
     assert.match(officePage.body, /quotaList/)          // 사이드바 남은 한도 게이지(peers?v=2) 유지
     assert.match(officePage.body, /embed/)               // 방 카드 임베드 모드(?embed=1) 지원
     assert.match(officePage.headers['content-security-policy'] || '', /default-src 'none'/)
+
+    // 오피스 그림(배경 3단계·캐릭터)은 /assets/office/*.png 로만 공개하고 경로를 벗어나면 404
+    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-large.png', 'char-geumkong.png']) {
+      const img = await raw('/assets/office/' + name)
+      assert.equal(img.status, 200, name)
+      assert.match(img.headers['content-type'] || '', /image\/png/, name)
+    }
+    assert.equal((await raw('/assets/office/../owner.token')).status, 404)
+    assert.equal((await raw('/assets/office/nope.png')).status, 404)
 
     // 공개 호스트: 미인증 /office 는 로그인으로, ?k= 열쇠는 쿠키로 바꿔 /office 로 보낸다
     const pub = await raw('/office', { headers: { host: 'office.example.com' } })

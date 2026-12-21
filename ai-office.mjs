@@ -12,6 +12,12 @@ export const SUBSTEP_KEYS = ['design', 'build', 'test']
 export const SUBSTEP_LABELS = { design: '설계', build: '제작', test: '시험' }
 export const SCENES = { working: 'desk', delivering: 'walk', presenting: 'board', waiting: 'chair', resting: 'sofa' }
 export const MEMBER_STATUS_LABELS = { working: '작업 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식' }
+// 오피스 방 크기 단계(12-22): 단톡방 활성 인원에 맞춰 소형(1~4)·중형(5~8)·대형(9+) 배경을 고른다
+export const OFFICE_TIER_MAX = { small: 4, medium: 8 }
+export function officeTier(count) {
+  const n = Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0
+  return n <= OFFICE_TIER_MAX.small ? 'small' : n <= OFFICE_TIER_MAX.medium ? 'medium' : 'large'
+}
 export const STAGE_LABELS = { instruction: '지시', leader: '팀장 분배', review: '검토', final: '최종본' }
 
 // 사용자가 고른 7명 체제 — 순서(GPT, 제미나이, 금콩, 태콩, 귤콩, 콩, 쿵)를 화면·API 모두에서 유지한다.
@@ -489,9 +495,10 @@ export function buildOfficeView(state, room, { projectId = null, now = Date.now(
     stages: chosen.stages, revision: chosen.revision || { active: false, from: 'review', to: null, note: '수정', count: 0 },
   }) : null
   const members = MEMBERS.map((m) => memberView(m, st, chosen, room, now))
+  const activePeople = room && Array.isArray(room.people) ? room.people.filter((p) => p.state !== 'left').length : 0
   return {
     ok: true,
-    room: room ? { id: room.id, title: room.title || room.topic || room.id, archived: !!room.archived } : null,
+    room: room ? { id: room.id, title: room.title || room.topic || room.id, archived: !!room.archived, people: activePeople, tier: officeTier(activePeople) } : null,
     roster: MEMBERS.map(publicMember),
     projects,
     activeProjectId: chosen?.id || st.activeProjectId || null,
