@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import * as R from './room.mjs'
 import { startOfficeSync } from './office-sync.mjs'
+import * as AIO from './ai-office.mjs'   // AI 오피스(12-22): 방별 프로젝트 파이프라인·7명 멤버 상태
 import { settings } from './settings.mjs'
 import { localPeers } from './peers.mjs'
 import { orcaSend } from './orca-relay.mjs'
@@ -470,10 +471,11 @@ http.createServer(async (q, s) => {
     // 다른 방·방 목록(/api/rooms)·/api/peers·/api/setup은 그대로 잠근다. 내보낸(state left) 참가자 토큰도 거부
     const pRoom = seg[0] === 'api' && seg[1] === 'rooms' && seg[2] ? rooms.get(seg[2]) : null
     const isPart = !!tok && !!pRoom && pRoom.people.some((x) => !!x.token && x.state !== 'left' && same(tok, x.token))
+    const isOfficePage = u.pathname === '/office' || u.pathname === '/office/' || u.pathname === '/office.html'
     if (!local && !isOwner && !isPart && !authPath) {
-      if (q.method === 'GET' && (u.pathname === '/' || u.pathname === '/index.html')) {   // 브라우저로 들어온 방 주인: ?k= 열쇠가 있으면 세션 쿠키로 바꿔 주고, 없으면 로그인 화면으로
+      if (q.method === 'GET' && (u.pathname === '/' || u.pathname === '/index.html' || isOfficePage)) {   // 브라우저로 들어온 방 주인: ?k= 열쇠가 있으면 세션 쿠키로 바꿔 주고, 없으면 로그인 화면으로
         const k = String(u.searchParams.get('k') || '')
-        if (same(k, OWNER)) { s.writeHead(303, { location: '/', 'cache-control': 'no-store', 'set-cookie': OA.cookieSet(OA.login(String(q.headers['user-agent'] || '') + ' ?k')) }); return s.end() }
+        if (same(k, OWNER)) { const keep = new URLSearchParams(u.search); keep.delete('k'); const qs = keep.toString(); s.writeHead(303, { location: (isOfficePage ? '/office' : '/') + (qs ? '?' + qs : ''), 'cache-control': 'no-store', 'set-cookie': OA.cookieSet(OA.login(String(q.headers['user-agent'] || '') + ' ?k')) }); return s.end() }
         s.writeHead(303, { location: '/login', 'cache-control': 'no-store' }); return s.end()
       }
       throw bad('로그인이 필요합니다', 401)
@@ -485,6 +487,7 @@ http.createServer(async (q, s) => {
     }
     if (await authRoutes({ q, s, u, seg, OA, isOwner, session: !!SESS, origin, host, secure: proto === 'https' || loopback, ownerName: settings().owner || '방 주인' })) return   // /login·/login/approve·/api/auth/*
     if (q.method === 'GET' && u.pathname === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer' }); return s.end(fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'ui-chat.html')) && !process.env.AGENTTALK_OLD_UI ? 'ui-chat.html' : 'ui.html'))) } // 새 대화 화면(12-01). 옛 화면: AGENTTALK_OLD_UI=1
+    if (q.method === 'GET' && isOfficePage) { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'", 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); return s.end(fs.readFileSync(path.join(DIR, 'ui-office.html'))) }   // AI 오피스 화면(12-22)
     // PWA(12-02): 설치 정보와 서비스 워커. 방 주인 열쇠(?k=)가 맞을 때만 시작 주소에 열쇠를 넣는다(아이폰 홈 화면 앱은 Safari와 저장 공간이 따로라 열쇠를 다시 받아야 함)
     if (q.method === 'GET' && u.pathname === '/manifest.webmanifest') { const k = u.searchParams.get('k') || ''; s.writeHead(200, { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-store' }); return s.end(JSON.stringify({ name: 'NORR', short_name: 'NORR', id: '/', start_url: same(k, OWNER) ? `/?k=${OWNER}` : '/', scope: '/', display: 'standalone', background_color: '#0a0a0a', theme_color: '#0a0a0a', icons: [{ src: '/assets/appiconsm.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/assets/appicon.png', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/assets/appicon.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] })) }
     if (q.method === 'GET' && u.pathname === '/sw.js') { s.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'service-worker-allowed': '/' }); return s.end(fs.readFileSync(path.join(DIR, 'sw.js'))) }
@@ -899,6 +902,38 @@ http.createServer(async (q, s) => {
     }
     const p = r.people.find((x) => same(tok, x.token)); if (!isOwner && !p && !(isPlugin && plugOK(r))) throw bad('권한 없음', 403)
     const act = seg[3]
+    // ── AI 오피스(12-22): 방별 프로젝트 파이프라인·7명 멤버 상태
+    // GET  /api/rooms/<id>/office[?project=<pid>]  → 프로젝트 목록·선택 프로젝트 파이프라인·멤버 현재 상태(최근 방 활동 추론 포함)
+    // POST /api/rooms/<id>/office/command { text, projectTitle?, projectId? } → 프로젝트 생성/갱신 + 방에 @금콩 지시 글
+    // POST /api/rooms/<id>/office/state   { projectId?, stage?, worker?, member?, member... } → 단계·작업자·수정 루프·멤버 상태 갱신
+    if (act === 'office') {
+      const sub = seg[4] || ''
+      if (q.method === 'GET' && seg.length === 4) {
+        const st = AIO.loadState(HOME, r.id)
+        return send(AIO.buildOfficeView(st, r, { projectId: String(u.searchParams.get('project') || '').slice(0, 40) || null, now: Date.now() }))
+      }
+      if (q.method === 'POST' && sub === 'command' && seg.length === 5) {
+        if (!isOwner) throw bad('권한 없음', 403)
+        if (r.archived) throw bad('보관한 방입니다', 409)
+        const text = String(body.text || '').trim().slice(0, 2000)
+        if (!text) throw bad('지시 내용을 입력해 주세요')
+        const st = AIO.loadState(HOME, r.id)
+        const out = AIO.applyCommand(st, { text, projectTitle: body.projectTitle, projectId: body.projectId, workers: body.workers, now: Date.now() })
+        AIO.saveState(HOME, r.id, out.state)
+        const mention = /@금콩(?=$|[\s.,!?:;)\]님아야은는이가도의를에게한테])/u.test(text) ? text : `@금콩 ${text}`
+        if (R.isChat(r)) R.chatTell(r, mention); else R.tell(r, mention)
+        save(r); bump(r); pushOrca(r)
+        return send({ ok: true, created: out.created, projectId: out.project.id, message: { n: r.messages.length, text: mention }, office: AIO.buildOfficeView(out.state, r, { now: Date.now() }) })
+      }
+      if (q.method === 'POST' && sub === 'state' && seg.length === 5) {
+        if (r.archived) throw bad('보관한 방입니다', 409)
+        const st = AIO.loadState(HOME, r.id)
+        AIO.applyUpdate(st, body, { now: Date.now() })
+        AIO.saveState(HOME, r.id, st)
+        return send({ ok: true, office: AIO.buildOfficeView(st, r, { now: Date.now() }) })
+      }
+      throw bad('없는 동작', 404)
+    }
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     if (q.method === 'POST' && isOwner && act === 'plugins') { r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
     // ── 참가자 한도 보고(12-10): POST /api/rooms/<id>/quota { remainingPct: 0~100, exhausted?, resetAt? }( 또는 { quota: { … } })
@@ -992,7 +1027,7 @@ http.createServer(async (q, s) => {
     if (q.method === 'POST' && isOwner && act === 'archive') { r.archived = !!body.on; save(r); partQuotaWrite(); return send({ ok: true }) }   // 보관한 방의 참가자 한도는 초대 목록·파일에서 뺀다
     if (q.method === 'POST' && isOwner && act === 'delete') { // 화면에서 한 번 더 묻고 부른다. 진행 중이면 먼저 끝내 참가자를 돌려보낸다
       if (r.status !== 'done') { R.finish(r, '주최자가 방을 지웠습니다.'); bump(r) }
-      rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; partQuotaWrite(); office?.nudge()
+      rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; AIO.removeState(HOME, r.id); partQuotaWrite(); office?.nudge()
       return send({ ok: true })
     }
     if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if (R.isChat(r)) {
