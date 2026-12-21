@@ -117,6 +117,10 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .actor.drinking .cup{display:block}
 .actor.drinking .bob{animation:sipBob .56s steps(2,end) infinite}
 .actor.st-working .bob{animation:workBob .52s steps(2,end) infinite}
+/* 작업 중(착석) — 앉아서 타이핑하므로 상체만 살짝 들썩이는 작은 호흡 */
+.actor.seated .shd{width:76%;height:15%;bottom:-1%}
+.actor.seated .bob{animation:sitType .44s steps(2,end) infinite}
+@keyframes sitType{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6%)}}
 .actor.walking .bob{animation:walk .42s steps(2,end) infinite}
 .actor.st-presenting .bob{animation:presentBob .72s steps(2,end) infinite}
 .actor.st-waiting .bob{animation:waitBob 1.5s steps(2,end) infinite}
@@ -432,7 +436,8 @@ function setMsg(html) {
 // 단톡방 활성 인원에 따라 방 크기가 바뀐다: 1~4명 소형 스튜디오 · 5~8명 중형 오피스 · 9명+ 대형 본사
 const SCENE_URL = '/assets/office/'
 const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung'])
-const spriteUrl = (id) => SCENE_URL + 'char-' + (SPRITE_IDS.has(id) ? id : 'kong') + '.png'
+// working(작업)은 의자에 앉아 타이핑하는 착석 스프라이트(char-*-sit.png), 나머지는 서 있는 스프라이트(char-*.png)
+const spriteUrl = (id, sit) => SCENE_URL + 'char-' + (SPRITE_IDS.has(id) ? id : 'kong') + (sit ? '-sit' : '') + '.png'
 // 캐릭터 크기·자리는 배경 가구(책상 의자·칠판·소파·정수기)에 맞춰 잡았다.
 // sizes: 서 있는 모습(stand)·소파에 누운 모습(sleep)의 높이(1000×400 장면 좌표 기준)
 // water: 정수기 앞 물 마시는 자리 · roam: 전달 담당이 돌아다니는 통로 경유지
@@ -535,9 +540,10 @@ function assignSlots(members, slots) {
 }
 const CUP_HTML = '<svg class="cup" viewBox="0 0 12 14" shape-rendering="crispEdges" aria-hidden="true"><rect x="1" y="2" width="10" height="2" fill="#d9f1ff"/><rect x="2" y="4" width="8" height="9" fill="#eef9ff"/><rect x="3" y="6" width="6" height="6" fill="#57b8ff"/><rect x="4" y="5" width="1" height="1" fill="#9bdcff"/><rect x="6" y="4" width="1" height="1" fill="#9bdcff"/><rect x="2" y="12" width="8" height="1" fill="#b9dcf0"/><rect x="10" y="0" width="1" height="1" fill="#4db7ff"/><rect x="9" y="1" width="3" height="2" fill="#4db7ff"/><rect x="10" y="3" width="1" height="1" fill="#4db7ff"/></svg>'
 function actorHtml({ m, st, slot }) {
-  const src = slot.sleep ? SCENE_URL + 'char-sleep.png' : spriteUrl(m.id)
+  const seated = st === 'working' && !slot.sleep
+  const src = slot.sleep ? SCENE_URL + 'char-sleep.png' : spriteUrl(m.id, seated)
   const x = (slot.x / 10).toFixed(2), y = (slot.y / 4).toFixed(2), h = (slot.h / 4).toFixed(2)
-  const cls = `actor st-${st}${slot.sleep ? ' sleeping' : ''}${slot.flip ? ' flip' : ''}`
+  const cls = `actor st-${st}${seated ? ' seated' : ''}${slot.sleep ? ' sleeping' : ''}${slot.flip ? ' flip' : ''}`
   const aura = st === 'working' && !slot.sleep ? '<span class="aura" aria-hidden="true"></span>' : ''
   const zzz = slot.sleep ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
   return `<div class="${cls}" data-mid="${esc(m.id)}" style="left:${x}%;top:${y}%;height:${h}%"><span class="shd" aria-hidden="true"></span>${aura}<div class="bob"><img src="${src}" alt="" draggable="false">${CUP_HTML}</div>${zzz}</div>`
