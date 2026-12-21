@@ -103,6 +103,11 @@ dialog[open]{display:flex;flex-direction:column}.dh{display:flex;align-items:cen
 .pop .row{cursor:default}.pop .row:hover{background:transparent}.pop button.row{width:100%;cursor:pointer;text-align:left}.pop button.row:hover{background:var(--acc)}.pop .row.danger{color:var(--err)}.pop .kick{margin-left:2px;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 4px;border:0;border-radius:6px;background:transparent;color:var(--mutfg);opacity:0;cursor:pointer;font:inherit;font-size:12px;white-space:nowrap}.pop .row:hover .kick,.pop .kick:focus-visible{opacity:.7}.pop .kick:hover{opacity:1;background:var(--acc)}.pop .addp{border-top:1px solid var(--line);border-radius:0 0 var(--r) var(--r);margin-top:4px;padding-top:8px;color:var(--mutfg)}.pop .addp:hover{color:inherit}.pop .addp .i{width:16px;height:16px;margin:0 2px}.pop .kick.sure{opacity:1;color:var(--err);padding:0 8px}@media (hover:none){.pop .kick{opacity:.7}}
 .ph{padding:6px 8px 4px;font-size:12px;color:var(--mutfg)}.ren{width:100%;font:inherit;font-weight:500;color:var(--fg);background:var(--bg);border:1px solid var(--ring);border-radius:4px;padding:0 4px;margin:-1px 0 0 -5px;height:20px;outline:0}.fold{display:flex;align-items:center;gap:4px;width:100%;padding:10px 10px 4px;font-size:12px;color:var(--mutfg)}.fold svg{width:14px;height:14px;transition:rotate .15s}.fold[aria-expanded=true] svg{rotate:90deg}.fold:hover{color:var(--fg)}.mf{display:flex;gap:6px;padding:4px 6px 6px;justify-content:flex-end}.mf .txt{flex:1;min-width:0}.btn.danger{background:var(--err);color:#fff;border-color:transparent}
 input.txt{width:100%;height:32px;border:1px solid var(--input);border-radius:calc(var(--r) - 2px);background:var(--bg);color:var(--fg);padding:0 10px;font:inherit}
+.mode-tabs{display:flex;gap:2px;margin:0 10px 8px;padding:2px;border-radius:9px;background:var(--mut)}
+.mode-tab{flex:1;display:flex;align-items:center;justify-content:center;height:28px;border-radius:7px;font-size:12px;font-weight:600;color:var(--mutfg);white-space:nowrap}
+.mode-tab.on{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px #0002}
+.mode-tab:hover{color:var(--fg)}
+@media(max-width:680px){.side{padding-top:env(safe-area-inset-top)}}
 @media(max-width:680px){.app{grid-template-columns:minmax(0,1fr)}main{display:none}.inroom .side{display:none}.inroom main{display:flex}.back{display:grid}}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}::-webkit-scrollbar-track{background:transparent}
 
@@ -191,6 +196,7 @@ html.glass .set .gform select.txt{height:36px;padding:0 14px;border:0;border-rad
 <div class="app" id="app">
   <aside class="side">
     <div class="sideh"><b id="lt"></b><span class="hb"><button class="ib" id="gear" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="ib" id="new" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M18.4 3.6a2 2 0 0 1 2.9 2.9L13 14.8l-3.6.8.8-3.6z"/></svg></button></span></div>
+    <div class="mode-tabs" role="tablist" aria-label="화면"><button class="mode-tab on" id="tabChat" type="button" role="tab" aria-selected="true">단톡</button><a class="mode-tab" id="officeLink" href="/office" role="tab" aria-selected="false">AI 오피스</a></div>
     <div id="rooms"></div>
     <div class="sidef" id="desk"></div>
   </aside>
@@ -199,6 +205,7 @@ html.glass .set .gform select.txt{height:36px;padding:0 14px;border:0;border-rad
       <button class="ib back" id="back" type="button"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
       <div class="t"><h1 id="title"></h1></div>
       <button class="who" id="who" type="button"><span class="stack" id="stack"></span><span id="cnt"></span></button>
+      <a class="ib" id="officeLink2" href="/office" title="AI 오피스" aria-label="AI 오피스"><svg class="i" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16"/><path d="M15 9h3a2 2 0 0 1 2 2v10"/><path d="M8 7h3M8 11h3M8 15h3M2 21h20"/></svg></a>
     </header>
     <div class="log" id="log"><div class="empty" id="empty"><span class="hm" id="hm"></span><button class="btn pri" id="new2" type="button"></button></div></div>
     <form class="say" id="say" hidden><div class="mn" id="mn" hidden role="listbox"></div><div class="att" id="att" hidden></div><div class="box"><label class="ib attb" id="attb" for="file" role="button" tabindex="0"><svg class="i" viewBox="0 0 24 24"><path d="m21.4 11.6-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg></label><input type="file" id="file" class="fil" multiple><textarea id="text" rows="1"></textarea><button class="send" id="go" type="submit"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></form>
@@ -315,7 +322,7 @@ const tm=t=>new Date(t).toLocaleTimeString(LANG==='ko'?'ko-KR':'en-US',{hour:'nu
 // ---- 상태 ----
 const EMPTY=$('empty')   // 방을 열면 DOM에서 빠지므로 처음에 붙잡아 둔다(12-01: 목록으로 돌아올 때 「null」이 찍힘)
 let cur=null,last='',rl='',D=false,R=null
-function labels(){document.documentElement.lang=LANG;document.title=LANG==='ko'?'노르':'NORR';$('lt').title=S.rooms;if(!$('lt').querySelector('svg'))$('lt').textContent=S.rooms;$('new2').textContent=S.newc;$('dt').textContent=S.pickT;$('open').textContent=S.open;$('new').title=$('new').ariaLabel=S.newc;$('cnt').title=S.members;$('st').textContent=S.setT;if($('text'))$('text').placeholder=R&&R.people.length>1&&innerWidth>680?S.phAt:S.ph}
+function labels(){document.documentElement.lang=LANG;document.title=LANG==='ko'?'노르':'NORR';$('lt').title=S.rooms;if(!$('lt').querySelector('svg'))$('lt').textContent=S.rooms;$('new2').textContent=S.newc;$('dt').textContent=S.pickT;$('open').textContent=S.open;$('new').title=$('new').ariaLabel=S.newc;$('cnt').title=S.members;$('st').textContent=S.setT;if($('text'))$('text').placeholder=R&&R.people.length>1&&innerWidth>680?S.phAt:S.ph;if($('tabChat'))$('tabChat').textContent=LANG==='ko'?'단톡':'Chat';if($('officeLink'))$('officeLink').textContent=LANG==='ko'?'AI 오피스':'AI Office';for(const id of ['officeLink','officeLink2']){const a=$(id);if(a){a.title=a.ariaLabel=LANG==='ko'?'AI 오피스':'AI Office'}}}
 $('lt').textContent=S.rooms;
 // 패널 머리 로고: assets/norr.svg가 있으면 글자 대신 넣는다.
 // 그림 안의 색은 모두 currentColor로 바꿔 패널 글자색(테마)을 따른다. 파일이 없으면 「대화」 글자 그대로
@@ -350,8 +357,8 @@ function rename(w,r){popClose();const btn=w.querySelector('.room');const b=w.que
 const box=E('div',btn.className+' editing');box.append(...btn.childNodes);btn.replaceWith(box);const i=E('input','ren');i.value=r.title||r.topic||'';i.setAttribute('aria-label',S.rename);b.replaceWith(i);i.focus();i.select();let done=false
 const fin=save=>{if(done)return;done=true;EDIT=null;const t=i.value.trim();if(save&&t&&t!==(r.title||r.topic))api('rooms/'+r.id+'/rename',{title:t}).then(()=>{rl='';last='';tick()}).catch(x=>{rl='';tick()});else{rl='';rooms()}}
 i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&!e.isComposing){e.preventDefault();fin(true)}else if(e.key==='Escape'){e.preventDefault();fin(false)}};i.onblur=()=>fin(true);i.onclick=e=>e.stopPropagation();i.ondblclick=e=>e.stopPropagation()}
-function pick(id){cur=id;last='';rl='';$('app').classList.add('inroom');tick()}
-$('back').onclick=()=>{cur=null;last='';rl='';$('app').classList.remove('inroom');$('head').hidden=true;$('say').hidden=true;$('log').replaceChildren(EMPTY);tick()}
+function pick(id){cur=id;last='';rl='';$('app').classList.add('inroom');for(const o of ['officeLink','officeLink2'])$(o).href='/office?room='+id;tick()}
+$('back').onclick=()=>{cur=null;last='';rl='';$('app').classList.remove('inroom');$('head').hidden=true;$('say').hidden=true;$('log').replaceChildren(EMPTY);for(const o of ['officeLink','officeLink2'])$(o).href='/office';tick()}
 function popAt(el,nodes){const p=$('pop');p.replaceChildren(...nodes);p.hidden=false;const ev=el instanceof Event,r=ev?{bottom:el.clientY,right:el.clientX+p.offsetWidth,left:el.clientX}:el.getBoundingClientRect();p.style.top=Math.max(8,Math.min(r.bottom+4,innerHeight-p.offsetHeight-8))+'px';p.style.left=Math.max(8,Math.min(r.right-p.offsetWidth,innerWidth-p.offsetWidth-8))+'px';if(!ev){el.setAttribute('aria-expanded','true');p._el=el}else p._el=null}
 function popClose(){const p=$('pop');if(!p.hidden){p.hidden=true;p._el&&p._el.setAttribute('aria-expanded','false')}}
 addEventListener('click',e=>{if(!$('pop').contains(e.target))popClose()});addEventListener('contextmenu',e=>{if(!$('pop').contains(e.target)&&!e.target.closest('.room'))popClose()});addEventListener('keydown',e=>{if(e.key==='Escape')popClose()})
@@ -676,7 +683,8 @@ function pairScreen(on){let p=$('pair');if(!on){if(p)p.remove();return}if(p)retu
 // GitHub 별(12-02): 처음 한 번만 묻는다. 「별 누르기」를 눌렀을 때만 누른다
 let STARCK=0
 function starAsk(url){const d=$('stardlg'),b=E('div','star'),lg=$('lt').querySelector('svg');if(lg)b.append(lg.cloneNode(true));b.append(E('b','',S.starT),E('p','',S.starS));let done=0;const no=async()=>{if(done)return;done=1;try{await api('setup/star',{yes:false})}catch{}};const x=E('button','ib sx');x.type='button';x.ariaLabel='close';x.innerHTML='<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';x.onclick=()=>d.close();d.onclose=()=>no();const f=E('div','sbtns'),yes=cbtn(S.starYes,1,async()=>{if(done)return;done=1;yes.disabled=true;let r={};try{r=await api('setup/star',{yes:true})}catch{}if(r.starred){b.replaceChildren(E('b','',S.starOk));setTimeout(()=>d.close(),1600)}else{const a=E('a','btn pri',S.starOpen);a.href=r.url||url;a.target='_blank';a.rel='noopener';a.onclick=()=>setTimeout(()=>d.close(),300);b.replaceChildren(E('p','',S.starManual),a)}});f.append(yes);b.append(f);d.replaceChildren(x,b);d.showModal();yes.focus()}
-async function tick(){try{await rooms();pairScreen(false);if(!STARCK){STARCK=1;api('setup/star').then(r=>{if(r&&r.ask)setTimeout(()=>starAsk(r.url),1200)}).catch(()=>{})}await room()}catch(e){if(!PANEL&&(!T||/권한|403/.test(e.message))){pairScreen(true);return}$('desk').textContent=S.disc+' · '+e.message}}
+async function tick(){try{await rooms();const wr=WANT_ROOM;if(wr){WANT_ROOM=null;const hit=LIST.find(r=>r.id===wr);if(hit&&!cur){pick(hit.id);return}}pairScreen(false);if(!STARCK){STARCK=1;api('setup/star').then(r=>{if(r&&r.ask)setTimeout(()=>starAsk(r.url),1200)}).catch(()=>{})}await room()}catch(e){if(!PANEL&&(!T||/권한|403/.test(e.message))){pairScreen(true);return}$('desk').textContent=S.disc+' · '+e.message}}
+let WANT_ROOM=(()=>{const r=new URLSearchParams(location.search).get('room')||'';return /^[0-9a-f]{8}$/i.test(r)?r.toLowerCase():null})()   // AI 오피스에서 「단톡으로」 돌아올 때 그 방을 바로 연다(12-22)
 setInterval(()=>document.hidden||tick(),1500);tick()
 </script>
 </body>

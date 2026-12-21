@@ -1,0 +1,348 @@
+// AI 오피스(12-22): 7명 로스터·프로젝트 파이프라인 상태·지시 명령(방에 @금콩 글)·단계/작업자/수정 루프/멤버 상태 갱신·방 활동 추론·인증과 화면 라우트
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import http from 'node:http'
+import { spawn } from 'node:child_process'
+import * as OFF from '../ai-office.mjs'
+import * as R from '../room.mjs'
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aigit-ai-office-'))
+const nap = (ms) => new Promise((k) => setTimeout(k, ms))
+const roomWith = (id = 'abcd1234') => {
+  const r = R.newChat({ who: [
+    { name: '금콩 - 팀장', machine: 'local' }, { name: '제미나이 - 조사', machine: 'local' }, { name: '태콩 - 검토', machine: 'local' },
+    { name: '귤콩 - 개발', machine: 'local' }, { name: '콩 - 지원', machine: 'local' }, { name: '쿵 - 지원', machine: 'local' }, { name: 'GPT - 작업자', machine: 'local' },
+  ] })
+  r.id = id
+  r.people.forEach((p) => { p.state = 'joined' })
+  return r
+}
+
+test('로스터: 7명(GPT·제미나이·금콩·태콩·귤콩·콩·쿵)과 이름 맞추기', () => {
+  assert.deepEqual(OFF.MEMBERS.map((m) => m.name), ['GPT', '제미나이', '금콩', '태콩', '귤콩', '콩', '쿵'])
+  assert.equal(OFF.MEMBERS.length, 7)
+  for (const [input, id] of [['GPT', 'gpt'], ['gpt', 'gpt'], ['챗GPT', 'gpt'], ['Codex', 'gpt'], ['제미나이', 'gemini'], ['제미나이 - 조사', 'gemini'], ['Gemini', 'gemini'], ['금콩', 'geumkong'], ['금콩 - 팀장', 'geumkong'], ['태콩', 'taekong'], ['귤콩', 'gyulkong'], ['콩', 'kong'], ['콩 - 지원', 'kong'], ['쿵', 'kung'], ['쿵(지원)', 'kung']]) {
+    assert.equal(OFF.resolveMember(input)?.id, id, input)
+  }
+  assert.equal(OFF.resolveMember('금콩'), OFF.MEMBER_BY_ID.geumkong)
+  assert.equal(OFF.resolveMember('콩나물'), null)
+  assert.equal(OFF.resolveMember('없는사람'), null)
+  assert.equal(OFF.resolveMember(''), null)
+})
+
+test('빈 상태: 프로젝트 없음, 7명 모두 휴식, 파이프라인 null', () => {
+  const v = OFF.buildOfficeView(OFF.emptyState('abcd1234'), { id: 'abcd1234', topic: '방', people: [], messages: [] }, { now: 1000 })
+  assert.equal(v.projects.length, 0)
+  assert.equal(v.pipeline, null)
+  assert.equal(v.members.length, 7)
+  assert.ok(v.members.every((m) => m.status === 'resting' && m.source === 'default' && m.scene === 'sofa'))
+})
+
+test('지시 명령: 새 프로젝트(지시 완료·금콩 팀장 진행 중·작업자 대기)와 제목 갱신', () => {
+  const st = OFF.emptyState('abcd1234')
+  const out = OFF.applyCommand(st, { text: '신제품 소개 페이지 만들기', projectTitle: '신제품 소개' }, { now: 100 })
+  assert.equal(out.created, true)
+  const p = out.project
+  assert.equal(p.title, '신제품 소개')
+  assert.equal(p.stages.instruction.status, 'done')
+  assert.equal(p.stages.instruction.detail, '신제품 소개 페이지 만들기')
+  assert.equal(p.stages.leader.owner, '금콩')
+  assert.equal(p.stages.leader.status, 'in_progress')
+  assert.deepEqual(p.stages.workers.map((w) => w.member), ['gemini', 'gpt', 'gyulkong'])
+  assert.ok(p.stages.workers.every((w) => w.status === 'pending' && w.substeps.design === 'pending' && w.substeps.build === 'pending' && w.substeps.test === 'pending'))
+  assert.equal(p.stages.review.owner, '태콩')
+  assert.equal(p.stages.review.status, 'pending')
+  assert.equal(p.stages.final.status, 'pending')
+  assert.equal(p.revision.active, false)
+  assert.equal(st.activeProjectId, p.id)
+
+  // 같은 제목 → 같은 프로젝트를 새 지시로 다시 시작
+  const again = OFF.applyCommand(st, { text: '색깔을 더 밝게 바꿔 주세요', projectTitle: '신제품 소개' }, { now: 200 })
+  assert.equal(again.created, false)
+  assert.equal(again.project.id, p.id)
+  assert.equal(st.projects.length, 1)
+  assert.equal(again.project.stages.instruction.detail, '색깔을 더 밝게 바꿔 주세요')
+  assert.equal(again.project.stages.leader.status, 'in_progress')
+
+  // 다른 지시 → 새 프로젝트가 맨 위·활성
+  const second = OFF.applyCommand(st, { text: '시장 조사도 해 줘' }, { now: 300 })
+  assert.equal(second.created, true)
+  assert.equal(st.projects.length, 2)
+  assert.equal(st.projects[0].id, second.project.id)
+  assert.equal(st.activeProjectId, second.project.id)
+  assert.equal(second.project.title.length > 0, true)
+  const v = OFF.buildOfficeView(st, { id: 'abcd1234', people: [], messages: [] }, { now: 400 })
+  assert.equal(v.projects[0].active, true)
+  assert.equal(v.pipeline.id, second.project.id)
+  assert.throws(() => OFF.applyCommand(st, { text: '   ' }), /지시/)
+})
+
+test('단계·작업자·하위 단계·수정 루프·최종본 갱신', () => {
+  const st = OFF.emptyState('abcd1234')
+  OFF.applyCommand(st, { text: '신제품 소개 페이지 만들기', projectTitle: '신제품 소개' }, { now: 100 })
+  OFF.applyUpdate(st, { stage: 'leader', status: 'done', detail: '역할 나눔 완료' }, { now: 200 })
+  let p = st.projects[0]
+  assert.equal(p.stages.leader.status, 'done')
+  assert.equal(p.stages.leader.detail, '역할 나눔 완료')
+
+  OFF.applyUpdate(st, { worker: '제미나이', status: 'done', task: '경쟁 제품 5개 비교', speech: '조사 끝!' }, { now: 210 })
+  OFF.applyUpdate(st, { worker: 'gyulkong', status: 'working', role: '개발', task: '첫 화면 만들기', substeps: { design: 'done', build: 'in_progress', test: 'pending' } }, { now: 220 })
+  OFF.applyUpdate(st, { worker: 'gyulkong', substep: 'test', substepStatus: 'done' }, { now: 230 })
+  p = st.projects[0]
+  const gm = p.stages.workers.find((w) => w.member === 'gemini')
+  assert.equal(gm.status, 'done'); assert.equal(gm.speech, '조사 끝!')
+  const gy = p.stages.workers.find((w) => w.member === 'gyulkong')
+  assert.equal(gy.status, 'in_progress')
+  assert.deepEqual(gy.substeps, { design: 'done', build: 'in_progress', test: 'done' })
+
+  // 새 작업자 추가(콩·쿵) + 한글 단계 이름
+  OFF.applyUpdate(st, { worker: { member: '콩', role: '지원', task: '검수', status: 'pending' } }, { now: 240 })
+  OFF.applyUpdate(st, { worker: '쿵', status: 'in_progress', task: '정리', substeps: { 설계: '완료', 제작: '진행 중', 시험: '대기' } }, { now: 241 })
+  p = st.projects[0]
+  assert.equal(p.stages.workers.length, 5)
+  assert.equal(p.stages.workers.find((w) => w.member === 'kung').substeps.build, 'in_progress')
+  assert.equal(p.stages.workers.find((w) => w.member === 'kong').status, 'pending')
+
+  // 검토 → 수정 루프
+  OFF.applyUpdate(st, { stage: 'review', status: 'revision', worker: 'gyulkong', note: '수정' }, { now: 300 })
+  p = st.projects[0]
+  assert.equal(p.stages.review.status, 'revision')
+  assert.equal(p.revision.active, true)
+  assert.equal(p.revision.to, 'gyulkong')
+  assert.equal(p.revision.count, 1)
+  assert.equal(p.stages.workers.find((w) => w.member === 'gyulkong').status, 'revision')
+
+  // 수정 맡은 작업자가 완료를 보고하면 루프가 닫히고 검토로 돌아간다
+  OFF.applyUpdate(st, { worker: 'gyulkong', status: 'done' }, { now: 350 })
+  p = st.projects[0]
+  assert.equal(p.revision.active, false)
+  assert.equal(p.stages.review.status, 'in_progress')
+  assert.equal(p.stages.workers.find((w) => w.member === 'gyulkong').status, 'done')
+
+  // 다른 작업자로 수정 루프 수동 지정/해제
+  OFF.applyUpdate(st, { action: 'revise', worker: 'gpt', note: '그림 고치기' }, { now: 360 })
+  p = st.projects[0]
+  assert.equal(p.revision.active, true); assert.equal(p.revision.to, 'gpt'); assert.equal(p.revision.count, 2)
+  assert.equal(p.stages.workers.find((w) => w.member === 'gpt').status, 'revision')
+  OFF.applyUpdate(st, { revision: { active: false } }, { now: 370 })
+  p = st.projects[0]
+  assert.equal(p.revision.active, false); assert.equal(p.stages.review.status, 'in_progress')
+  assert.equal(p.stages.workers.find((w) => w.member === 'gpt').status, 'in_progress')
+
+  // 최종본 완료 → 프로젝트 완료
+  OFF.applyUpdate(st, { stage: 'final', status: 'done', detail: '완성' }, { now: 400 })
+  p = st.projects[0]
+  assert.equal(OFF.statusOfProject(p), 'done')
+
+  // 멤버 명시 상태와 해제
+  OFF.applyUpdate(st, { member: '태콩', status: 'delivering', speech: '검토 결과 정리했어요', task: '검토 보고' }, { now: 410 })
+  assert.deepEqual(st.members.taekong, { status: 'delivering', speech: '검토 결과 정리했어요', task: '검토 보고', at: 410 })
+  OFF.applyUpdate(st, { member: '태콩', status: 'auto' }, { now: 420 })
+  assert.equal(st.members.taekong, undefined)
+
+  // 잘못된 값은 거절
+  assert.throws(() => OFF.applyUpdate(st, { member: '없는사람', status: 'working' }), /모르는 멤버/)
+  assert.throws(() => OFF.applyUpdate(st, { member: '태콩', status: 'nope' }), /멤버 상태/)
+  assert.throws(() => OFF.applyUpdate(st, { worker: 'gyulkong', status: 'nope' }), /작업 상태/)
+  assert.throws(() => OFF.applyUpdate(st, { stage: 'review', status: 'nope' }), /단계 상태/)
+  assert.throws(() => OFF.applyUpdate(st, { stage: 'nope', status: 'done' }), /단계는/)
+})
+
+test('방 활동으로 멤버 상태 추론: 프로젝트 단계·작성 중·최근 결과 전달·명시 상태 우선', () => {
+  const st = OFF.emptyState('abcd1234')
+  OFF.applyCommand(st, { text: '신제품 소개 페이지 만들기', projectTitle: '신제품 소개' }, { now: 1000 })
+  const room = { id: 'abcd1234', people: [], messages: [], active: {} }
+  let v = OFF.buildOfficeView(st, room, { now: 1000 })
+  const by = (id) => v.members.find((m) => m.id === id)
+  assert.equal(by('geumkong').status, 'presenting')   // 금콩 팀장 분배 진행 중 → 칠판
+  assert.equal(by('gemini').status, 'waiting')
+  assert.equal(by('gpt').status, 'waiting')
+  assert.equal(by('gyulkong').status, 'waiting')
+  assert.equal(by('taekong').status, 'waiting')       // 검토 대기 → 의자
+  assert.equal(by('kong').status, 'resting')
+  assert.equal(by('kung').status, 'resting')
+  assert.equal(by('kong').scene, 'sofa')
+
+  OFF.applyUpdate(st, { worker: 'gyulkong', status: 'in_progress', task: '첫 화면 만들기' }, { now: 1100 })
+  OFF.applyUpdate(st, { stage: 'leader', status: 'done' }, { now: 1100 })
+  v = OFF.buildOfficeView(st, room, { now: 1150 })
+  assert.equal(by('gyulkong').status, 'working')
+  assert.equal(by('gyulkong').task, '첫 화면 만들기')
+
+  // 방 참가자가 지금 답하는 중 → working, 최근 글 → delivering + 말풍선
+  const room2 = {
+    id: 'abcd1234',
+    people: [{ id: 'a1', name: '금콩 - 팀장', state: 'joined' }, { id: 'a2', name: '제미나이 - 조사', state: 'joined' }],
+    active: { a1: 5000 },
+    messages: [{ n: 1, from: '제미나이 - 조사', by: 'a2', text: '**경쟁 제품 5개 비교** 끝냈어요!', kind: 'talk', at: 3000 }],
+  }
+  v = OFF.buildOfficeView(st, room2, { now: 6000 })
+  assert.equal(by('geumkong').status, 'working')
+  assert.equal(by('gemini').status, 'delivering')
+  assert.match(by('gemini').speech, /경쟁 제품 5개 비교/)
+  assert.equal(by('gemini').source, 'inferred')
+  // 오래된 글은 전달로 보지 않는다
+  v = OFF.buildOfficeView(st, room2, { now: 200000 })
+  assert.notEqual(by('gemini').status, 'delivering')
+
+  // 명시 상태가 있으면 추론보다 우선
+  OFF.applyUpdate(st, { member: '태콩', status: 'delivering', speech: '검토 끝', task: '검토' }, { now: 5000 })
+  v = OFF.buildOfficeView(st, room2, { now: 6000 })
+  assert.equal(by('taekong').status, 'delivering')
+  assert.equal(by('taekong').speech, '검토 끝')
+  assert.equal(by('taekong').source, 'explicit')
+})
+
+test('방별 상태 파일: HOME/office/<room>.json(0600) 저장·읽기·삭제', () => {
+  const home = tmp()
+  const st = OFF.emptyState('abcd1234')
+  OFF.applyCommand(st, { text: '지시' }, { now: 100 })
+  const file = OFF.saveState(home, 'abcd1234', st)
+  assert.equal(file, path.join(home, 'office', 'abcd1234.json'))
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  const back = OFF.loadState(home, 'abcd1234')
+  assert.equal(back.projects.length, 1)
+  assert.equal(back.projects[0].instruction, '지시')
+  assert.deepEqual(OFF.loadState(home, 'deadbeef'), OFF.emptyState('deadbeef'))
+  OFF.removeState(home, 'abcd1234')
+  assert.equal(fs.existsSync(file), false)
+  assert.throws(() => OFF.officeFile(home, '../x'), /방 id/)
+})
+
+test('HTTP: 오피스 조회·지시 명령·상태 갱신·방 글/권한·화면 라우트', { timeout: 60000 }, async () => {
+  const D = path.resolve(import.meta.dirname, '..'), home = tmp(), PORT = 48978, B = `http://127.0.0.1:${PORT}`
+  fs.mkdirSync(path.join(home, 'rooms'), { recursive: true })
+  const room = roomWith('abcd1234')
+  fs.writeFileSync(path.join(home, 'rooms', 'abcd1234.json'), JSON.stringify(room))
+  const bin = path.join(home, 'bin'); fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'python3'), '#!/bin/sh\ncat >/dev/null; echo "[]"\n', { mode: 0o755 })
+  const child = spawn(process.execPath, [path.join(D, 'server.mjs')], {
+    env: { ...process.env, PATH: bin + ':' + process.env.PATH, AGENTTALK_HOME: home, AGENTTALK_PORT: String(PORT), AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python' },
+    stdio: 'ignore',
+  })
+  const raw = (p, { method = 'GET', headers = {}, body = null } = {}) => new Promise((ok, bad) => {
+    const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method, headers }, (s) => {
+      let b = ''; s.setEncoding('utf8'); s.on('data', (d) => (b += d)); s.on('end', () => ok({ status: s.statusCode, headers: s.headers, body: b }))
+    })
+    r.on('error', bad); if (body != null) r.write(body); r.end()
+  })
+  try {
+    for (let i = 0; i < 60; i++) { try { await fetch(`${B}/api/hello`); break } catch { await nap(100) } }
+    const tok = fs.readFileSync(path.join(home, 'owner.token'), 'utf8').trim()
+    assert.match(tok, /^[0-9a-f]{48}$/)
+    const api = async (p, body, t = tok) => {
+      const r = await fetch(`${B}/api/${p}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-agenttalk': t, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+      return { s: r.status, j: await r.json() }
+    }
+    const part = room.people.find((p) => p.name.startsWith('제미나이')).token
+
+    // 인증 없음 → 403/401, 모르는 방 → 404
+    assert.equal((await api('rooms/abcd1234/office', undefined, '')).s, 403)
+    assert.equal((await api('rooms/deadbeef/office')).s, 404)
+
+    // 빈 오피스
+    let r = await api('rooms/abcd1234/office')
+    assert.equal(r.s, 200)
+    assert.equal(r.j.ok, true)
+    assert.equal(r.j.roster.length, 7)
+    assert.equal(r.j.members.length, 7)
+    assert.equal(r.j.projects.length, 0)
+    assert.equal(r.j.pipeline, null)
+
+    // 지시 명령(방 주인만) → 프로젝트 + 방에 @금콩 글 + 금콩 깨우기
+    assert.equal((await api('rooms/abcd1234/office/command', { text: '신제품 소개 페이지 만들기', projectTitle: '신제품 소개' }, part)).s, 403)
+    assert.equal((await api('rooms/abcd1234/office/command', { text: '   ' })).s, 400)
+    r = await api('rooms/abcd1234/office/command', { text: '신제품 소개 페이지 만들기', projectTitle: '신제품 소개' })
+    assert.equal(r.s, 200)
+    assert.equal(r.j.created, true)
+    assert.equal(r.j.projectId.length > 0, true)
+    assert.equal(r.j.message.text, '@금콩 신제품 소개 페이지 만들기')
+    assert.equal(r.j.office.pipeline.stages.instruction.status, 'done')
+    assert.equal(r.j.office.pipeline.stages.leader.status, 'in_progress')
+    const roomNow = (await api('rooms/abcd1234')).j
+    const last = roomNow.messages.at(-1)
+    assert.equal(last.kind, 'owner')
+    assert.equal(last.text, '@금콩 신제품 소개 페이지 만들기')
+    const goldId = room.people.find((p) => p.name.startsWith('금콩')).id
+    assert.ok(roomNow.active && roomNow.active[goldId], '금콩이 답하는 중으로 깨어나야 한다')
+
+    // 이미 @금콩이 들어 있으면 두 번 붙이지 않는다
+    r = await api('rooms/abcd1234/office/command', { text: '@금콩 시장 조사도 해 줘', projectTitle: '시장 조사' })
+    assert.equal(r.j.message.text, '@금콩 시장 조사도 해 줘')
+    assert.equal(r.j.office.projects.length, 2)
+
+    // 상태 파일이 방 폴더에 생겼다(0600)
+    const sf = path.join(home, 'office', 'abcd1234.json')
+    assert.equal(fs.existsSync(sf), true)
+    assert.equal(fs.statSync(sf).mode & 0o777, 0o600)
+
+    // 참가자 토큰으로 작업자 상태 보고 가능
+    r = await api('rooms/abcd1234/office/state', { worker: 'gyulkong', status: 'in_progress', task: '첫 화면 만들기', substeps: { design: 'done', build: 'in_progress', test: 'pending' } }, part)
+    assert.equal(r.s, 200)
+    let gy = r.j.office.pipeline.stages.workers.find((w) => w.member === 'gyulkong')
+    assert.equal(gy.status, 'in_progress')
+    assert.deepEqual(gy.substeps, { design: 'done', build: 'in_progress', test: 'pending' })
+    let mem = r.j.office.members.find((m) => m.id === 'gyulkong')
+    assert.equal(mem.status, 'working')
+
+    // 검토 → 수정 루프 → 작업자 완료 → 검토 재개 → 최종본
+    r = await api('rooms/abcd1234/office/state', { stage: 'review', status: 'revision', worker: 'gyulkong', note: '수정' })
+    assert.equal(r.j.office.pipeline.revision.active, true)
+    assert.equal(r.j.office.pipeline.revision.to, 'gyulkong')
+    assert.equal(r.j.office.pipeline.stages.review.status, 'revision')
+    r = await api('rooms/abcd1234/office/state', { worker: 'gyulkong', status: 'done' })
+    assert.equal(r.j.office.pipeline.revision.active, false)
+    assert.equal(r.j.office.pipeline.stages.review.status, 'in_progress')
+    r = await api('rooms/abcd1234/office/state', { stage: 'final', status: 'done', detail: '완성' })
+    assert.equal(r.j.office.pipeline.status, 'done')
+
+    // 멤버 명시 상태 + 해제, 잘못된 값 400
+    r = await api('rooms/abcd1234/office/state', { member: '태콩', status: 'delivering', speech: '검토 끝났어요', task: '검토 보고' })
+    let tk = r.j.office.members.find((m) => m.id === 'taekong')
+    assert.equal(tk.status, 'delivering'); assert.equal(tk.speech, '검토 끝났어요'); assert.equal(tk.source, 'explicit')
+    r = await api('rooms/abcd1234/office/state', { member: '태콩', status: 'auto' })
+    assert.notEqual(r.j.office.members.find((m) => m.id === 'taekong').source, 'explicit')
+    assert.equal((await api('rooms/abcd1234/office/state', { member: '없는사람', status: 'resting' })).s, 400)
+    assert.equal((await api('rooms/abcd1234/office/state', { worker: 'gyulkong', status: 'nope' })).s, 400)
+
+    // ?project= 로 다른 프로젝트 파이프라인 조회
+    const all = (await api('rooms/abcd1234/office')).j
+    const other = all.projects.find((p) => p.title === '신제품 소개')
+    r = await api('rooms/abcd1234/office?project=' + other.id)
+    assert.equal(r.j.pipeline.title, '신제품 소개')
+    assert.equal(r.j.pipeline.status, 'active')
+
+    // 화면 라우트: / 는 AI 오피스 링크, /office 는 오피스 화면
+    const root = await raw('/')
+    assert.equal(root.status, 200)
+    assert.match(root.body, /\/office/)
+    const officePage = await raw('/office')
+    assert.equal(officePage.status, 200)
+    assert.match(officePage.body, /AI 오피스/)
+    assert.match(officePage.body, /실시간 파이프라인/)
+    assert.match(officePage.body, /quotaList/)          // 사이드바 남은 한도 게이지(peers?v=2) 유지
+    assert.match(officePage.body, /embed/)               // 방 카드 임베드 모드(?embed=1) 지원
+    assert.match(officePage.headers['content-security-policy'] || '', /default-src 'none'/)
+
+    // 공개 호스트: 미인증 /office 는 로그인으로, ?k= 열쇠는 쿠키로 바꿔 /office 로 보낸다
+    const pub = await raw('/office', { headers: { host: 'office.example.com' } })
+    assert.equal(pub.status, 303); assert.equal(pub.headers.location, '/login')
+    const pubk = await raw('/office?k=' + tok, { headers: { host: 'office.example.com' } })
+    assert.equal(pubk.status, 303); assert.equal(pubk.headers.location, '/office')
+    const ck = String(pubk.headers['set-cookie'] || '').split(';')[0]
+    assert.ok(ck.length > 0)
+    const pubOk = await raw('/office', { headers: { host: 'office.example.com', cookie: ck } })
+    assert.equal(pubOk.status, 200); assert.match(pubOk.body, /AI 오피스/)
+    const pubApi = await raw('/api/rooms/abcd1234/office', { headers: { host: 'office.example.com', cookie: ck } })
+    assert.equal(pubApi.status, 200)
+    const pubNo = await raw('/api/rooms/abcd1234/office', { headers: { host: 'office.example.com' } })
+    assert.equal(pubNo.status, 401)
+
+    // 방을 지우면 오피스 상태 파일도 같이 지운다
+    await api('rooms/abcd1234/delete', {})
+    assert.equal(fs.existsSync(sf), false)
+  } finally {
+    child.kill('SIGKILL'); await nap(150)
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})

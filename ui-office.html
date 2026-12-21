@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1020">
+<title>AI 오피스 · NORR</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#080d19;--bg2:#0c1326;--panel:#111a2f;--panel2:#17213a;--panel3:#1c2742;
+  --line:rgba(158,178,220,.16);--line2:rgba(170,190,232,.3);
+  --fg:#eef2fb;--mut:#93a0bd;--dim:#66738f;
+  --orange:#ff9a3c;--orange2:#ff7a1a;--teal:#3fd8b8;--amber:#f5b301;--blue:#6ea8fe;--purple:#c084fc;--red:#ff6b78;
+  --r:16px;
+  --sans:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#17213c 0%,transparent 60%),radial-gradient(900px 500px at 100% 110%,#1a1630 0%,transparent 55%),var(--bg);color:var(--fg);font:13px/1.5 var(--sans);word-break:keep-all;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+a{color:inherit;text-decoration:none}
+
+.app{display:grid;grid-template-columns:218px minmax(0,1fr);height:100dvh;overflow:hidden}
+/* ── 사이드바 ── */
+.side{display:flex;flex-direction:column;min-height:0;background:linear-gradient(180deg,#0e1629 0%,#0a1120 100%);border-right:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+.brand{display:flex;align-items:center;gap:9px;padding:14px 12px 10px 14px}
+.brand-ic{width:30px;height:30px;border-radius:9px;background:linear-gradient(145deg,#243358,#161f38);display:grid;place-items:center;font-size:15px;box-shadow:inset 0 0 0 1px var(--line2)}
+.brand b{display:block;font-size:15px;letter-spacing:-.01em;line-height:1.2}
+.brand small{display:block;color:var(--dim);font-size:11px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand .x{display:none;margin-left:auto;width:28px;height:28px;border-radius:8px;color:var(--mut);font-size:18px}
+.brand .x:hover{background:rgba(255,255,255,.07);color:var(--fg)}
+.side-h{display:flex;align-items:center;justify-content:space-between;padding:14px 10px 6px 16px;color:var(--mut);font-size:12px;font-weight:700;letter-spacing:.04em}
+.side-h .add{width:24px;height:24px;border-radius:7px;color:var(--mut);font-size:16px;display:grid;place-items:center}
+.side-h .add:hover{background:rgba(255,255,255,.08);color:var(--fg)}
+.proj-list{flex:1;min-height:0;overflow:auto;padding:2px 8px 10px;display:flex;flex-direction:column;gap:3px}
+.proj{position:relative;display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:10px 10px 10px 12px;border-radius:11px;color:#c6d0e6;transition:background .15s}
+.proj:hover{background:rgba(255,255,255,.055)}
+.proj.on{background:linear-gradient(90deg,rgba(255,154,60,.19),rgba(255,154,60,.04));color:#fff;box-shadow:inset 2px 0 0 var(--orange)}
+.proj .dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--dim)}
+.proj.active .dot{background:var(--orange);box-shadow:0 0 0 3px rgba(255,154,60,.18)}
+.proj.done .dot{background:var(--teal)}
+.proj.revision .dot{background:var(--amber)}
+.proj .ptx{min-width:0;flex:1}
+.proj .ptx b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proj .ptx small{display:block;color:var(--dim);font-size:11px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proj.on .ptx small{color:#b4a28e}
+.proj-empty{padding:14px 10px;color:var(--dim);font-size:12px;line-height:1.6}
+.side-f{margin-top:auto;padding:10px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);display:grid;gap:7px}
+/* 남은 한도(peers?v=2 · 피클 한도) — 워크스페이스와 같은 게이지 */
+.quota{border-top:1px solid var(--line);padding:9px 12px 8px;flex:none}
+.quota .qh{font-size:10.5px;font-weight:800;color:var(--dim);letter-spacing:.05em;margin-bottom:4px}
+.qrow{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;margin-top:5px;line-height:1.25}
+.qrow .qdot{width:6px;height:6px;border-radius:50%;flex:none}
+.qrow .qn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d7e0f4}
+.qrow .qp{font-variant-numeric:tabular-nums;color:#aebbd7;white-space:nowrap}
+.qrow.low .qp{color:var(--amber)}
+.qrow.out .qp{color:var(--red)}
+.qbar{height:4px;border-radius:999px;background:rgba(255,255,255,.08);margin:3px 0 2px 12px;overflow:hidden}
+.qbar i{display:block;height:100%;border-radius:999px}
+.qempty{font-size:10.5px;color:var(--dim);padding:2px 0}
+.mode-link{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);color:var(--mut);font-size:12px;font-weight:600}
+.mode-link:hover{background:rgba(255,255,255,.06);color:var(--fg)}
+.mode-link svg{width:15px;height:15px;flex:none}
+.legend{display:flex;flex-wrap:wrap;gap:4px 10px;color:var(--dim);font-size:10.5px;padding:0 2px}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.legend i{width:6px;height:6px;border-radius:50%;display:inline-block}
+.backdrop{display:none}
+
+/* ── 메인 ── */
+main{display:flex;flex-direction:column;min-width:0;min-height:0;height:100dvh}
+header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);background:rgba(9,14,27,.72);backdrop-filter:blur(10px);min-height:52px;z-index:3}
+.menu-btn{display:none;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);place-items:center;color:var(--mut);font-size:16px}
+.menu-btn:hover{background:rgba(255,255,255,.07);color:var(--fg)}
+.htitle{display:flex;align-items:center;gap:8px;min-width:0;flex:none}
+.htitle h1{margin:0;font-size:17px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+.live{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:999px;background:rgba(63,216,184,.1);border:1px solid rgba(63,216,184,.28);color:#7ff0d6;font-size:10px;font-weight:800;letter-spacing:.06em}
+.live i{width:6px;height:6px;border-radius:50%;background:var(--teal);animation:pulse 1.8s ease-out infinite}
+.live.off{background:rgba(255,107,120,.1);border-color:rgba(255,107,120,.32);color:#ffb0b8}
+.live.off i{background:var(--red);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,216,184,.55)}70%{box-shadow:0 0 0 5px rgba(63,216,184,0)}100%{box-shadow:0 0 0 0 rgba(63,216,184,0)}}
+.room-sel{margin-left:auto;min-width:0;max-width:190px;height:32px;border-radius:10px;border:1px solid var(--line);background:#111a2f;color:var(--fg);padding:0 26px 0 10px;font-size:12px;font-weight:600;text-overflow:ellipsis;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mut) 50%),linear-gradient(135deg,var(--mut) 50%,transparent 50%);background-position:calc(100% - 13px) 13px,calc(100% - 9px) 13px;background-size:4px 4px,4px 4px;background-repeat:no-repeat}
+.chat-link{margin-left:auto;flex:none;height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:10px;border:1px solid var(--line);color:var(--mut);font-size:12px;font-weight:600}
+.room-sel:not([hidden]) + .chat-link{margin-left:0}
+.chat-link:hover{background:rgba(255,255,255,.07);color:var(--fg)}
+.chat-link svg{width:14px;height:14px}
+.scroll{flex:1;min-height:0;overflow:auto;padding:14px 16px 18px;display:flex;flex-direction:column;gap:14px;scrollbar-width:thin;scrollbar-color:#2c3858 transparent}
+.scroll::-webkit-scrollbar{width:8px;height:8px}.scroll::-webkit-scrollbar-thumb{background:#2c3858;border-radius:4px}
+
+/* ── 오피스 장면 ── */
+.office-card{position:relative;border-radius:18px;overflow:hidden;border:1px solid rgba(190,208,244,.13);background:#0b1222;box-shadow:0 14px 36px rgba(0,0,0,.4);flex:none}
+.scene{position:relative;width:100%;aspect-ratio:1000/400;background:#0b1222}
+.scene-svg{position:absolute;inset:0}
+.scene-svg svg{display:block;width:100%;height:100%}
+.bubbles,.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.bubble{position:absolute;transform:translate(-50%,-100%);background:#f8fafc;color:#0f172a;border-radius:13px;padding:5px 9px;font-size:11.5px;font-weight:700;line-height:1.35;max-width:146px;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.42);animation:pop .22s ease-out}
+.bubble::after{content:'';position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-top-color:#f8fafc;border-bottom:0}
+.bubble.long{font-size:10.5px}
+@keyframes pop{from{opacity:0;transform:translate(-50%,-88%) scale(.92)}to{opacity:1;transform:translate(-50%,-100%) scale(1)}}
+.tag{position:absolute;transform:translate(-50%,0);display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;background:rgba(8,13,26,.78);border:1px solid rgba(180,200,240,.2);color:#e6ecfb;font-size:10.5px;font-weight:700;white-space:nowrap;backdrop-filter:blur(3px)}
+.tag i{width:5px;height:5px;border-radius:50%;display:block}
+.tag.working{border-color:rgba(255,154,60,.55)}
+.tag.delivering{border-color:rgba(110,168,254,.6)}
+.tag.presenting{border-color:rgba(245,179,1,.55)}
+.tag.resting{opacity:.62}
+.scene-msg{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;padding:20px;text-align:center;background:rgba(7,12,24,.82);backdrop-filter:blur(3px);color:var(--mut);font-size:12.5px;line-height:1.6}
+.scene-msg b{color:var(--fg);font-size:14px}
+.scene-msg .btn{height:32px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);color:var(--fg);font-size:12px;font-weight:600;display:inline-flex;align-items:center}
+.scene-msg .btn:hover{background:rgba(255,255,255,.08)}
+.mstrip{display:none;flex-wrap:wrap;gap:5px 6px;padding:9px 10px 10px;border-top:1px solid rgba(255,255,255,.06);background:rgba(8,13,26,.55)}
+.mstrip .mc{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;border:1px solid rgba(170,190,232,.18);background:rgba(18,26,46,.8);font-size:10.5px;font-weight:700;color:#dbe4f7;white-space:nowrap}
+.mstrip .mc i{width:6px;height:6px;border-radius:50%;display:block}
+.mstrip .mc small{font-size:9.5px;font-weight:600;color:#8c9ab8}
+.mstrip .mc.working{border-color:rgba(255,154,60,.5)}
+.mstrip .mc.delivering{border-color:rgba(110,168,254,.55)}
+.mstrip .mc.presenting{border-color:rgba(245,179,1,.5)}
+.mstrip .mc.resting small{opacity:.7}
+
+/* SVG 인물·소품 애니메이션(바깥 <g>의 transform 속성과 겹치지 않게 안쪽 .pn만 움직인다) */
+.person .pn{transform-box:fill-box;transform-origin:center bottom}
+.person .pn.working{animation:workBob 2.2s ease-in-out infinite}
+.person .pn.delivering{animation:walk .62s ease-in-out infinite}
+.person .pn.presenting{animation:presentBob 2.6s ease-in-out infinite}
+.person .pn.waiting{animation:waitSway 3.4s ease-in-out infinite}
+.person .pn.resting{animation:breathe 3.2s ease-in-out infinite}
+@keyframes workBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}
+@keyframes walk{0%,100%{transform:translateY(0) rotate(-1.6deg)}50%{transform:translateY(-4px) rotate(1.6deg)}}
+@keyframes presentBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.8px)}}
+@keyframes waitSway{0%,100%{transform:rotate(0)}50%{transform:rotate(1.1deg)}}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.86}}
+.desk .lamp circle{animation:glow 2.8s ease-in-out infinite}
+@keyframes glow{0%,100%{opacity:.75}50%{opacity:1}}
+.zzz{animation:zzzFloat 2.8s ease-in-out infinite}
+@keyframes zzzFloat{0%,100%{transform:translateY(0);opacity:.35}50%{transform:translateY(-3px);opacity:.85}}
+.twinkle{animation:tw 3.6s ease-in-out infinite}
+@keyframes tw{0%,100%{opacity:.75}50%{opacity:.35}}
+
+/* ── 파이프라인 ── */
+.pipe-wrap{position:relative;border-radius:18px;border:1px solid rgba(180,200,240,.12);background:linear-gradient(180deg,#121b31 0%,#0d1527 100%);padding:12px 14px 20px;flex:none;box-shadow:0 10px 28px rgba(0,0,0,.28)}
+.pipe-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:0 2px 10px}
+.pipe-head span{font-size:12px;font-weight:700;color:#cbd6ee;letter-spacing:.02em;display:inline-flex;align-items:center;gap:6px}
+.pipe-head span::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--orange);box-shadow:0 0 8px rgba(255,154,60,.8)}
+.pipe-head small{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flow{display:grid;grid-template-columns:minmax(116px,1fr) 26px minmax(116px,1fr) 26px minmax(190px,1.5fr) 26px minmax(116px,1fr) 26px minmax(92px,.72fr);align-items:center}
+.flow.skeleton{opacity:.72}
+.arr{width:26px;height:14px;flex:none;overflow:visible}
+.arr line,.arr path{stroke:#8695b6;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.stage{position:relative;background:#182138;border:1px solid rgba(160,182,226,.22);border-radius:14px;padding:10px 11px 11px;min-height:74px;display:flex;flex-direction:column;gap:4px;transition:border-color .2s,box-shadow .2s,background .2s;min-width:0}
+.stage .hd{display:flex;align-items:center;gap:5px;min-width:0}
+.stage .who{font-size:13px;font-weight:800;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage .role{font-size:10.5px;font-weight:700;color:#b9c5e0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.07);border-radius:6px;padding:1px 5px;white-space:nowrap;flex:none}
+.stage .st{margin-left:auto;font-size:10.5px;font-weight:800;white-space:nowrap;flex:none;letter-spacing:.01em}
+.stage .st.pending{color:#8b98b7}
+.stage .st.in_progress{color:#ffb15c}
+.stage .st.done{color:#5fe6c8}
+.stage .st.revision{color:var(--amber)}
+.stage .txt{font-size:12px;color:#c8d3ea;line-height:1.4}
+.stage .sub{display:flex;flex-wrap:wrap;align-items:center;gap:1px 5px;font-size:10.5px;margin-top:1px}
+.stage .sub .ss{white-space:nowrap}
+.stage .sub .ss.done{color:#5fe6c8;font-weight:700}
+.stage .sub .ss.in_progress{color:#ffb15c;font-weight:800}
+.stage .sub .ss.pending{color:#8090af}
+.stage .sub .dot{color:#5f6f92}
+.stage.in_progress{border-color:var(--orange);background:linear-gradient(180deg,rgba(255,154,60,.13),#182138 78%);box-shadow:0 0 0 1px rgba(255,154,60,.5),0 0 20px rgba(255,154,60,.16)}
+.stage.in_progress .role{color:#ffc481;background:rgba(255,154,60,.12);border-color:rgba(255,154,60,.28)}
+.stage.revision{border-color:var(--amber);background:linear-gradient(180deg,rgba(245,179,1,.12),#182138 78%);box-shadow:0 0 0 1px rgba(245,179,1,.4)}
+.stage.revision .role{color:#ffd76a;background:rgba(245,179,1,.12);border-color:rgba(245,179,1,.3)}
+.stage.done{border-color:rgba(63,216,184,.28)}
+.stage.final{justify-content:center;text-align:center;min-height:78px}
+.stage.final .hd{justify-content:center}
+.stage.final .who{font-size:14px}
+.stage.final .txt{font-size:12px}
+.stage.final.done{border-color:rgba(63,216,184,.55);background:linear-gradient(180deg,rgba(63,216,184,.12),#182138 80%)}
+.workers{position:relative;display:flex;flex-direction:column;gap:14px;padding-left:13px;min-width:0}
+.workers::before{content:'';position:absolute;left:0;top:18px;bottom:18px;width:2px;border-radius:2px;background:linear-gradient(180deg,transparent,#56688c 12%,#56688c 88%,transparent)}
+.wcard{position:relative}
+.wcard::before{content:'';position:absolute;left:-13px;top:50%;width:13px;height:2px;background:#56688c}
+.rev-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2}
+.rev-svg .revpath{fill:none;stroke:#8290b0;stroke-width:2;stroke-dasharray:5 5;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+.rev-svg.active .revpath{stroke:var(--orange);opacity:1;animation:dash 1.2s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-20}}
+.rev-svg .revpill{fill:#131c31;stroke:rgba(170,190,232,.3);stroke-width:1}
+.rev-svg.active .revpill{fill:#2a2117;stroke:var(--orange)}
+.rev-svg .revlabel{fill:#a9b6d3;font-size:11px;font-weight:800;font-family:var(--sans)}
+.rev-svg.active .revlabel{fill:#ffbe7a}
+
+/* ── 지시 입력 ── */
+.cmd{display:flex;gap:8px;padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:rgba(9,14,27,.9);backdrop-filter:blur(10px);flex:none}
+.cmd input{flex:1;min-width:0;height:44px;border-radius:13px;border:1px solid var(--line2);background:#101a30;color:var(--fg);padding:0 15px;font-size:14px;outline:0;transition:border-color .15s,box-shadow .15s}
+.cmd input::placeholder{color:#6b7998}
+.cmd input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(255,154,60,.16)}
+.cmd button{flex:none;height:44px;padding:0 20px;border-radius:13px;background:linear-gradient(180deg,#ffa94d,#ff821f);color:#201304;font-size:14px;font-weight:800;box-shadow:0 6px 16px rgba(255,130,31,.25);transition:filter .15s,transform .1s}
+.cmd button:hover{filter:brightness(1.06)}
+.cmd button:active{transform:translateY(1px)}
+.cmd button:disabled{filter:grayscale(.4);opacity:.55}
+.toast{position:fixed;left:50%;bottom:82px;transform:translateX(-50%);z-index:20;max-width:min(90vw,420px);padding:9px 14px;border-radius:12px;background:#16203a;border:1px solid var(--line2);color:var(--fg);font-size:12px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:toastIn .2s ease-out}
+.toast.bad{border-color:rgba(255,107,120,.6);color:#ffc4ca}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+
+/* ── 방 카드 안 임베드 모드(?embed=1): 외부 카드(링콩 업무판)의 머리·입력창·한도 게이지는 그대로 두고, 장면+압축 파이프라인만 채운다 ── */
+.ebadge{display:none;position:absolute;left:8px;top:7px;z-index:3;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;background:rgba(8,13,26,.72);border:1px solid rgba(180,200,240,.22);color:#dfe7fb;font-size:9px;font-weight:800;letter-spacing:.02em;pointer-events:none}
+.ebadge i{width:5px;height:5px;border-radius:50%;background:var(--teal);box-shadow:0 0 6px rgba(63,216,184,.9)}
+html.embed,html.embed body{height:auto;min-height:0;background:#0b1222}
+html.embed body{overflow:auto}
+html.embed .app{display:block;height:auto;overflow:visible}
+html.embed .side,html.embed header,html.embed .cmd,html.embed .mstrip,html.embed .tags,html.embed .pipe-head,html.embed .toast{display:none!important}
+html.embed main{height:auto;min-height:0;display:block}
+html.embed .scroll{overflow:visible;padding:0;gap:0;display:block}
+html.embed .office-card{border-radius:12px 12px 0 0;border:0;box-shadow:none;background:#0b1222;border-bottom:1px solid rgba(255,255,255,.08)}
+html.embed .scene{aspect-ratio:1000/365;overflow:hidden}
+html.embed .scene-svg svg{height:auto;position:absolute;top:50%;left:0;transform:translateY(-50%)}
+html.embed .ebadge{display:inline-flex}
+html.embed .scene-msg{font-size:11px;padding:12px;gap:5px}
+html.embed .bubble{font-size:8.5px;max-width:92px;padding:2px 5px;border-radius:8px;line-height:1.3}
+html.embed .bubble::after{border-width:4px;bottom:-4px;margin-left:-4px}
+html.embed .pipe-wrap{border-radius:0 0 12px 12px;border:0;box-shadow:none;padding:6px 6px 7px;background:linear-gradient(180deg,#101a2f,#0c1425)}
+html.embed .rev-svg{display:none}
+/* 임베드용 압축 흐름도: 지시→금콩 팀장→병렬 작업자(진행 중 카드+상태 요약)→검토→최종본 */
+.eflow{display:flex;align-items:stretch;gap:0;padding:0 1px;overflow-x:auto;scrollbar-width:none}
+.eflow::-webkit-scrollbar{display:none}
+.enode{flex:0 0 46px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:3px 2px;border-radius:8px;border:1px solid rgba(160,182,226,.22);background:#17213a;text-align:center;min-width:0}
+.enode b{font-size:9px;font-weight:800;letter-spacing:-.01em;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.enode span{font-size:7.5px;font-weight:700;color:#93a0bd;white-space:nowrap;line-height:1.25}
+.enode.done{border-color:rgba(63,216,184,.3)}
+.enode.done span{color:#5fe6c8}
+.enode.in_progress,.enode.revision{border-color:var(--orange);background:linear-gradient(180deg,rgba(255,154,60,.15),#17213a 80%);box-shadow:0 0 0 1px rgba(255,154,60,.35)}
+.enode.in_progress span,.enode.revision span{color:#ffb15c}
+.enode.final{flex-basis:48px}
+.enode.final b{font-size:9.5px}
+.earr{flex:0 0 9px;display:grid;place-items:center;color:#6d7d9e;font-size:9px;font-weight:700;line-height:1}
+.ework{flex:1 1 96px;min-width:96px;max-width:150px;display:flex;flex-direction:column;gap:2px;justify-content:center}
+.ewmain{display:flex;align-items:center;gap:3px;padding:3px 4px;border-radius:7px;border:1px solid rgba(160,182,226,.22);background:#17213a;font-size:9px;font-weight:800;line-height:1.2;min-width:0}
+.ewmain b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ewmain .erole{font-size:7.5px;font-weight:700;color:#a8b6d4;white-space:nowrap}
+.ewmain em{margin-left:auto;font-style:normal;font-size:7.5px;font-weight:800;color:#93a0bd;white-space:nowrap}
+.ewmain.done{border-color:rgba(63,216,184,.28)}
+.ewmain.done em{color:#5fe6c8}
+.ewmain.in_progress,.ewmain.revision{border-color:var(--orange);background:linear-gradient(180deg,rgba(255,154,60,.15),#17213a 82%)}
+.ewmain.in_progress em,.ewmain.revision em{color:#ffb15c}
+.ewsub{font-size:7.5px;font-weight:700;color:#93a0bd;padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ewsub .ok{color:#5fe6c8}
+.ewsub .ing{color:#ffb15c}
+.eothers{display:flex;flex-wrap:wrap;gap:1px 4px;padding:0 2px}
+.eot{display:inline-flex;align-items:center;gap:2px;font-size:7.5px;font-weight:700;color:#8a98b8;white-space:nowrap}
+.eot.done{color:#5fe6c8}
+.eot.in_progress,.eot.revision{color:#ffb15c}
+.eot.pending{color:#7f8daa}
+.erev{font-size:7.5px;font-weight:800;color:var(--amber);padding:0 2px}
+.ework.empty{opacity:.6}
+@media (max-width:780px){.quota{padding-bottom:6px}}
+
+/* ── 좁은 화면(Fold7 접힘·펼침·폰) ── */
+@media (max-width:940px){
+  .flow{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin-left:26px}
+  .flow .arr{align-self:center;transform:rotate(90deg);margin:2px 0}
+  .workers{padding-left:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+  .workers::before,.wcard::before{display:none}
+  .stage{min-height:64px}
+  .stage.final{min-height:64px}
+  .pipe-wrap{padding:12px 14px 18px}
+}
+@media (max-width:780px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .side{position:fixed;z-index:30;left:0;top:0;bottom:0;width:min(272px,84vw);transform:translateX(-108%);transition:transform .22s ease;box-shadow:14px 0 40px rgba(0,0,0,.5)}
+  .side.open{transform:translateX(0)}
+  .brand .x{display:grid;place-items:center}
+  .backdrop{display:block;position:fixed;inset:0;z-index:25;background:rgba(3,6,14,.62);opacity:0;pointer-events:none;transition:opacity .2s}
+  .backdrop.on{opacity:1;pointer-events:auto}
+  .menu-btn{display:grid}
+  .chat-link{margin-left:auto}
+  .room-sel{margin-left:auto}
+  .scroll{padding:10px 10px 14px;gap:10px}
+  .cmd{padding-left:10px;padding-right:10px}
+  .office-card{border-radius:14px}
+  .pipe-wrap{border-radius:14px;padding:10px 10px 16px}
+  .pipe-head{padding-bottom:7px}
+  header{padding-left:10px;padding-right:10px}
+}
+@media (max-width:480px){
+  .htitle h1{font-size:15px}
+  .htitle .live{display:none}
+  .room-sel{max-width:128px;font-size:11px}
+  .stage{padding:9px 10px 10px}
+  .stage .txt{font-size:11.5px}
+  .bubble{max-width:112px;font-size:10.5px;padding:4px 7px}
+  .tag{font-size:9.5px;padding:1px 6px}
+  .tags{display:none}
+  .mstrip{display:flex}
+  .cmd input{height:42px;font-size:14px}
+  .cmd button{height:42px;padding:0 15px}
+}
+@media (max-width:560px){ .tags{display:none} .mstrip{display:flex} }
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <div class="brand">
+      <div class="brand-ic" aria-hidden="true">🏢</div>
+      <div><b>AI 오피스</b><small id="roomSub">불러오는 중…</small></div>
+      <button class="x" id="sideClose" type="button" aria-label="프로젝트 목록 닫기">✕</button>
+    </div>
+    <div class="side-h"><span>프로젝트</span><button class="add" id="newCmd" type="button" title="새 지시" aria-label="새 지시">＋</button></div>
+    <nav class="proj-list" id="projects" aria-label="프로젝트 목록"></nav>
+    <div class="quota" id="quotaBox">
+      <div class="qh">남은 한도</div>
+      <div id="quotaList"><div class="qempty">불러오는 중…</div></div>
+    </div>
+    <div class="side-f">
+      <div class="legend" aria-hidden="true">
+        <span><i style="background:#ff9a3c"></i>작업</span>
+        <span><i style="background:#6ea8fe"></i>전달</span>
+        <span><i style="background:#f5b301"></i>분배</span>
+        <span><i style="background:#8090af"></i>대기</span>
+        <span><i style="background:#4d5a7a"></i>휴식</span>
+      </div>
+      <a class="mode-link" id="chatLink" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/></svg>
+        단톡으로 돌아가기
+      </a>
+    </div>
+  </aside>
+  <div class="backdrop" id="backdrop"></div>
+  <main>
+    <header>
+      <button class="menu-btn" id="menuBtn" type="button" aria-label="프로젝트 목록 열기">☰</button>
+      <div class="htitle"><h1>AI 오피스</h1><span class="live" id="live"><i></i><span id="liveTxt">LIVE</span></span></div>
+      <select class="room-sel" id="roomSel" aria-label="대화방 선택" hidden></select>
+      <a class="chat-link" id="chatLink2" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/></svg>
+        단톡
+      </a>
+    </header>
+    <div class="scroll" id="scroll">
+      <section class="office-card" aria-label="AI 오피스 장면">
+        <div class="scene" id="scene">
+          <div class="scene-svg" id="sceneSvg"></div>
+          <div class="bubbles" id="bubbles"></div>
+          <div class="tags" id="tags"></div>
+          <div class="ebadge"><i></i>AI 오피스</div>
+          <div class="scene-msg" id="sceneMsg" hidden></div>
+        </div>
+        <div class="mstrip" id="mstrip"></div>
+      </section>
+      <section class="pipe-wrap" id="pipeWrap" aria-label="실시간 파이프라인">
+        <div class="pipe-head"><span>실시간 파이프라인</span><small id="pipeSub"></small></div>
+        <div class="flow" id="flow"></div>
+        <svg class="rev-svg" id="revSvg" aria-hidden="true"></svg>
+      </section>
+    </div>
+    <form class="cmd" id="cmd" autocomplete="off">
+      <input id="cmdText" type="text" maxlength="2000" placeholder="지시를 입력하세요" aria-label="지시 입력">
+      <button type="submit" id="sendBtn">보내기</button>
+    </form>
+  </main>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script>
+'use strict'
+const $ = (s) => document.querySelector(s)
+const E = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e }
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+// ── 열쇠(?k=)·방 파라미터 ──────────────────────────────────────────────
+// 링콩 업무판 방 카드의 미리보기 상자(?embed=1): 머리·입력창·한도 게이지는 앱이 그대로 두고, AI 오피스 장면+압축 흐름도만 채운다
+const EMBED = (() => { const v = String(new URLSearchParams(location.search).get('embed') || ''); return v === '1' || v === 'true' })()
+if (EMBED) document.documentElement.classList.add('embed')
+let T = ''; try { T = localStorage.t || '' } catch {}
+{
+  const qk = new URLSearchParams(location.search).get('k') || '', hk = location.hash.slice(1)
+  const k = /^[0-9a-f]{48}$/.test(hk) ? hk : /^[0-9a-f]{48}$/.test(qk) ? qk : ''
+  if (k) { T = k; try { localStorage.t = T } catch {} }
+  if (k || qk || hk) { const u = new URL(location.href); u.searchParams.delete('k'); u.hash = ''; history.replaceState(0, '', u.pathname + u.search) }
+}
+const ROOM_RE = /^[0-9a-f]{8}$/i
+let ROOM = (() => { const r = new URLSearchParams(location.search).get('room') || ''; return ROOM_RE.test(r) ? r.toLowerCase() : '' })()
+let PROJECT = (() => { const p = new URLSearchParams(location.search).get('project') || ''; return /^p[0-9a-f]{8}$/.test(p) ? p : null })()
+let ROOMS = [], VIEW = null, LAST_SIG = '', SENDING = false, TOAST_T = 0
+
+async function api(p, body) {
+  const r = await fetch('/api/' + p, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-agenttalk': T, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw Object.assign(new Error(j.error || ('HTTP ' + r.status)), { status: r.status })
+  return j
+}
+function toast(msg, bad = false) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false
+  clearTimeout(TOAST_T); TOAST_T = setTimeout(() => { t.hidden = true }, 2600)
+}
+function setConn(on, msg) {
+  const l = $('#live'); l.classList.toggle('off', !on); $('#liveTxt').textContent = on ? 'LIVE' : '연결 끊김'
+  if (!on && msg) l.title = msg
+}
+function setMsg(html) {
+  const m = $('#sceneMsg'); if (!html) { m.hidden = true; m.innerHTML = ''; return }
+  m.innerHTML = html; m.hidden = false
+}
+
+// ── 장면(SVG) 색·좌표 ─────────────────────────────────────────────────
+const SLOTS = {
+  working: [{ x: 84, y: 340, s: .9 }, { x: 186, y: 340, s: .9 }, { x: 288, y: 340, s: .9 }],
+  delivering: [{ x: 348, y: 336, s: .88 }, { x: 376, y: 336, s: .76 }],
+  presenting: [{ x: 522, y: 336, s: .94 }, { x: 464, y: 336, s: .82 }],
+  waiting: [{ x: 614, y: 330, s: .78 }, { x: 652, y: 330, s: .78 }, { x: 690, y: 330, s: .78 }, { x: 728, y: 330, s: .78 }],
+  resting: [{ x: 826, y: 284, s: .64, lying: true }, { x: 908, y: 284, s: .64, lying: true }, { x: 986, y: 284, s: .64, lying: true }, { x: 750, y: 352, s: .64 }, { x: 990, y: 352, s: .6 }, { x: 566, y: 352, s: .62 }, { x: 652, y: 332, s: .7 }],
+}
+const STATUS_FALLBACK = 'resting'
+const ACC = {
+  gpt: '<path d="M-16 -121 q16 -11 32 0 v6 q-16 -8 -32 0z" fill="#10a37f"/>',
+  gemini: '<path d="M15 -122 l2.6 5 5 2.6 -5 2.6 -2.6 5 -2.6 -5 -5 -2.6 5 -2.6z" fill="#9ec1ff"/>',
+  geumkong: '<path d="M-11 -122 l4 -8 l7 5 l7 -5 l4 8z" fill="#f5b301" stroke="#b98200" stroke-width="1" stroke-linejoin="round"/>',
+  taekong: '<g fill="none" stroke="#262b40" stroke-width="1.7"><circle cx="-7.5" cy="-99" r="5.2"/><circle cx="7.5" cy="-99" r="5.2"/><path d="M-2.3 -99 h4.6"/></g>',
+  gyulkong: '<circle cx="15" cy="-116" r="4" fill="#ffb347"/>',
+  kong: '<g fill="#7bc96f"><path d="M0 -124 q-8 -11 -14 -6 q4 8 14 6z"/><path d="M0 -124 q8 -11 14 -6 q-4 8 -14 6z"/></g>',
+  kung: '<path d="M-22 -106 q22 -11 44 0" stroke="#c084fc" stroke-width="4" fill="none" stroke-linecap="round"/>',
+}
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16); let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255
+  const t = f < 0 ? 0 : 255, p = Math.abs(f)
+  r = Math.round((t - r) * p + r); g = Math.round((t - g) * p + g); b = Math.round((t - b) * p + b)
+  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)
+}
+const CITY = (() => {
+  let seed = 20261222, out = ''
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+  for (let x = -8; x < 1006;) {
+    const w = 22 + rnd() * 42, h = 44 + rnd() * 116, y = 214 - h
+    out += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${(h + 6).toFixed(1)}" fill="${['#0c1732', '#101d3d', '#0a142b', '#132247'][Math.floor(rnd() * 4)]}"/>`
+    for (let wy = y + 8; wy < 202; wy += 12) for (let wx = x + 5; wx < x + w - 5; wx += 9) {
+      if (rnd() > .7) out += `<rect x="${wx.toFixed(1)}" y="${wy.toFixed(1)}" width="4" height="5" fill="${rnd() > .4 ? '#ffd27f' : '#8fc4ff'}" opacity="${(.3 + rnd() * .55).toFixed(2)}"/>`
+    }
+    x += w + 3 + rnd() * 8
+  }
+  return out
+})()
+const ROOM_BG = `
+  <rect x="0" y="0" width="1000" height="400" fill="url(#wallGrad)"/>
+  <g clip-path="url(#winClip)">
+    <rect x="14" y="16" width="972" height="200" fill="url(#skyGrad)"/>
+    <circle cx="892" cy="52" r="17" fill="#f2e6c8" opacity=".88"/>
+    <circle cx="900" cy="46" r="15" fill="#0e1a37"/>
+    ${CITY}
+    <rect x="14" y="16" width="972" height="200" fill="url(#winSheen)"/>
+  </g>
+  <g fill="none" stroke="#1d2740" stroke-width="9">
+    <rect x="14" y="16" width="972" height="200" rx="5"/>
+    <path d="M250 16v200M500 16v200M750 16v200"/>
+  </g>
+  <path d="M14 24 L986 24" stroke="#5f729c" stroke-opacity=".22" stroke-width="2"/>
+  <rect x="0" y="214" width="1000" height="9" fill="#232c47"/>
+  <rect x="0" y="223" width="1000" height="177" fill="url(#floorGrad)"/>
+  <path d="M0 250 L1000 216 M0 300 L1000 236 M0 360 L1000 280" stroke="#ffffff" stroke-opacity=".035" stroke-width="1"/>
+  <ellipse cx="520" cy="348" rx="250" ry="38" fill="#ffffff" opacity=".022"/>
+  <ellipse cx="880" cy="360" rx="120" ry="24" fill="#ffcf7a" opacity=".06"/>
+`
+const FURNITURE = `
+  <!-- 칠판 -->
+  <g>
+    <path d="M416 222 L402 302 M582 222 L596 302" stroke="#5a3d29" stroke-width="6" stroke-linecap="round"/>
+    <path d="M430 260 h140" stroke="#6e4a30" stroke-width="4" stroke-linecap="round"/>
+    <rect x="390" y="72" width="220" height="152" rx="8" fill="#6e4a30"/>
+    <rect x="399" y="81" width="202" height="134" rx="4" fill="url(#boardGrad)"/>
+    <g stroke="#dfe8e2" stroke-width="1.8" stroke-linecap="round" opacity=".62" fill="none">
+      <circle cx="421" cy="108" r="3.6"/><path d="M436 108 h118"/>
+      <circle cx="421" cy="134" r="3.6"/><path d="M436 134 h88"/>
+      <circle cx="421" cy="160" r="3.6"/><path d="M436 160 h64"/>
+      <path d="M432 186 h48" opacity=".5"/>
+    </g>
+    <rect x="472" y="220" width="56" height="6" rx="2" fill="#8a5c3a"/>
+  </g>
+  <!-- 대기 의자 4개 -->
+  ${[614, 652, 690, 728].map((x) => `
+  <g>
+    <rect x="${x - 11}" y="270" width="22" height="38" rx="6" fill="#5f402d"/>
+    <rect x="${x - 12}" y="272" width="24" height="8" rx="4" fill="#7a5438"/>
+    <rect x="${x - 12}" y="302" width="24" height="7" rx="2.5" fill="#6b4a33"/>
+    <path d="M${x - 9} 308 v20 M${x + 9} 308 v20" stroke="#3c2a1e" stroke-width="3" stroke-linecap="round"/>
+  </g>`).join('')}
+  <!-- 소파 -->
+  <g>
+    <ellipse cx="866" cy="326" rx="124" ry="12" fill="rgba(0,0,0,.3)"/>
+    <rect x="752" y="236" width="228" height="58" rx="16" fill="url(#sofaGrad)"/>
+    <rect x="742" y="262" width="20" height="60" rx="9" fill="#d3ad8b"/>
+    <rect x="970" y="262" width="20" height="60" rx="9" fill="#d3ad8b"/>
+    <rect x="758" y="282" width="216" height="38" rx="11" fill="#b18d6d"/>
+    <rect x="770" y="246" width="44" height="28" rx="8" fill="#e4c2a0" opacity=".55" transform="rotate(-7 792 260)"/>
+    <rect x="908" y="246" width="44" height="28" rx="8" fill="#c78c7a" opacity=".6" transform="rotate(6 930 260)"/>
+    <path d="M764 320 v12 M968 320 v12" stroke="#5a3d29" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <!-- 발바닥 쿠션(휴식 자리) -->
+  <ellipse cx="748" cy="356" rx="24" ry="8" fill="#47375c"/>
+  <ellipse cx="988" cy="356" rx="20" ry="7" fill="#47375c"/>
+  <ellipse cx="566" cy="365" rx="26" ry="9" fill="#47375c"/>
+  <ellipse cx="566" cy="362" rx="22" ry="6" fill="#5b4775" opacity=".7"/>
+  <!-- 스탠드 -->
+  <g>
+    <circle cx="958" cy="166" r="62" fill="url(#lampGlow)"/>
+    <path d="M958 152 v86" stroke="#75624a" stroke-width="3.5"/>
+    <ellipse cx="958" cy="240" rx="16" ry="5" fill="#5e4a35"/>
+    <path d="M942 154 h32 l-7 -24 h-18z" fill="#ffd18a"/>
+    <path d="M942 154 h32" stroke="#ffe1ac" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <!-- 커피 테이블 -->
+  <g>
+    <ellipse cx="866" cy="372" rx="64" ry="16" fill="rgba(0,0,0,.28)"/>
+    <ellipse cx="866" cy="366" rx="62" ry="14" fill="#3b2b21"/>
+    <ellipse cx="866" cy="362" rx="62" ry="13" fill="#5b4231"/>
+    <ellipse cx="866" cy="360" rx="52" ry="9" fill="#ffffff" opacity=".05"/>
+  </g>
+`
+function assignSlots(members) {
+  const by = { working: [], delivering: [], presenting: [], waiting: [], resting: [] }
+  for (const m of members || []) (by[m.status] ? by[m.status] : by[STATUS_FALLBACK]).push(m)
+  const out = []
+  for (const st of Object.keys(by)) {
+    by[st].forEach((m, i) => {
+      const base = SLOTS[st][Math.min(i, SLOTS[st].length - 1)]
+      const slot = { ...base }
+      if (i >= SLOTS[st].length) {
+        slot.x = Math.min(984, Math.max(16, base.x + (i - SLOTS[st].length + 1) * (st === 'working' ? 32 : 20)))
+        slot.s = base.s * .85
+      }
+      out.push({ m, st, slot, i })
+    })
+  }
+  return out
+}
+function personMarkup({ m, st, slot }) {
+  const c = m.color || '#6ea8fe', cd = shade(c, -.24), cl = shade(c, .2)
+  const { x, y, s, lying } = slot
+  const INK = '#1d1b29', skin = '#f3c9a5'
+  const eyes = st === 'resting'
+    ? `<path d="M-11 -99 q3.5 3.2 7 0 M4 -99 q3.5 3.2 7 0" stroke="${INK}" stroke-width="2" fill="none" stroke-linecap="round"/>`
+    : `<circle cx="-7.5" cy="-99" r="2.4" fill="${INK}"/><circle cx="7.5" cy="-99" r="2.4" fill="${INK}"/>`
+  const mouth = st === 'delivering'
+    ? `<path d="M-4.5 -90 q4.5 5.5 9 0z" stroke="#7a4a3a" stroke-width="1.6" fill="#fff" stroke-linejoin="round"/>`
+    : st === 'resting' ? `<path d="M-3 -90 q3 2.2 6 0" stroke="#8b5a44" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
+    : `<path d="M-4 -90 q4 4 8 0" stroke="#8b5a44" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
+  const legs = st === 'waiting'
+    ? `<rect x="-15" y="-41" width="30" height="12" rx="6" fill="#2b3552"/><rect x="-13" y="-31" width="9" height="22" rx="4.5" fill="#2b3552"/><rect x="4" y="-31" width="9" height="22" rx="4.5" fill="#2b3552"/><ellipse cx="-8.5" cy="-9" rx="6" ry="3.5" fill="#151a2a"/><ellipse cx="8.5" cy="-9" rx="6" ry="3.5" fill="#151a2a"/>`
+    : `<rect x="-11" y="-36" width="9" height="27" rx="4.5" fill="#2b3552"/><rect x="2" y="-36" width="9" height="27" rx="4.5" fill="#2b3552"/><ellipse cx="-6.5" cy="-8" rx="6" ry="3.5" fill="#151a2a"/><ellipse cx="6.5" cy="-8" rx="6" ry="3.5" fill="#151a2a"/>`
+  const armL = `<rect x="-25" y="-76" width="9" height="31" rx="4.5" fill="${cd}"/>`
+  const armR = st === 'presenting'
+    ? `<path d="M17 -72 Q28 -82 34 -98" stroke="${cd}" stroke-width="9" fill="none" stroke-linecap="round"/><circle cx="35" cy="-100" r="5" fill="${skin}"/>`
+    : st === 'delivering'
+      ? `<path d="M17 -70 Q27 -64 31 -54" stroke="${cd}" stroke-width="9" fill="none" stroke-linecap="round"/>`
+      : `<rect x="16" y="-76" width="9" height="31" rx="4.5" fill="${cd}"/>`
+  const extra = st === 'delivering'
+    ? `<g><rect x="15" y="-64" width="35" height="28" rx="2.5" fill="#8a5c3a"/><rect x="18" y="-61" width="29" height="22" fill="#9fc6ea"/><path d="M18 -39 l9 -12 l8 8 l5 -5 l7 10z" fill="#4a7a63"/><circle cx="42" cy="-55" r="3.4" fill="#ffe08a"/><circle cx="16" cy="-53" r="5" fill="${skin}"/></g>`
+    : st === 'presenting' ? `<line x1="35" y1="-100" x2="43" y2="-115" stroke="#f3f6ff" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>` : ''
+  const zzz = st === 'resting' ? `<g class="zzz" fill="#dfe7ff" font-family="sans-serif" font-weight="700"><text x="14" y="-114" font-size="12">z</text><text x="23" y="-126" font-size="16">z</text></g>` : ''
+  const inner = `
+    <g class="pn ${st}">
+      <ellipse cx="0" cy="-2" rx="24" ry="6" fill="rgba(0,0,0,.34)"/>
+      ${legs}${armL}
+      <path d="M-18 -74 Q-20 -42 -15 -32 L15 -32 Q20 -42 18 -74 Q10 -82 0 -82 Q-10 -82 -18 -74Z" fill="${c}"/>
+      <path d="M-18 -74 Q-9 -66 0 -66 Q9 -66 18 -74 Q10 -82 0 -82 Q-10 -82 -18 -74Z" fill="${cl}" opacity=".7"/>
+      ${armR}
+      <circle cx="0" cy="-100" r="22" fill="${skin}"/>
+      <path d="M-23 -102 Q-25 -128 0 -128 Q25 -128 23 -102 Q18 -115 10 -113 Q2 -121 -8 -113 Q-16 -115 -23 -102Z" fill="${INK}"/>
+      ${eyes}${mouth}
+      <ellipse cx="-13" cy="-92" rx="3.4" ry="2" fill="rgba(240,120,120,.3)"/>
+      <ellipse cx="13" cy="-92" rx="3.4" ry="2" fill="rgba(240,120,120,.3)"/>
+      ${ACC[m.id] || ''}
+      ${extra}${zzz}
+    </g>`
+  const tf = lying ? `translate(${x} ${y}) rotate(-90) scale(${s})` : `translate(${x} ${y}) scale(${s})`
+  let desk = ''
+  if (st === 'working') {
+    const dy = y - 34
+    desk = `<g class="desk">
+      <ellipse cx="${x}" cy="${y + 22}" rx="44" ry="7" fill="rgba(0,0,0,.26)"/>
+      <rect x="${x - 42}" y="${y - 27}" width="6.5" height="45" rx="2" fill="#5b3f2c"/>
+      <rect x="${x + 35.5}" y="${y - 27}" width="6.5" height="45" rx="2" fill="#5b3f2c"/>
+      <rect x="${x - 46}" y="${dy}" width="92" height="9" rx="2.5" fill="#9a6b45"/>
+      <rect x="${x - 46}" y="${dy}" width="92" height="3" rx="1.5" fill="#cf9b6b" opacity=".5"/>
+      <g transform="translate(${x} ${dy})">
+        <rect x="-15" y="-20" width="30" height="19" rx="3" fill="#d8e1f0"/>
+        <rect x="-12" y="-17" width="24" height="13" rx="1.5" fill="#2b3f66"/>
+        <rect x="-18" y="-3" width="36" height="4" rx="1.5" fill="#b8c4da"/>
+      </g>
+      <g class="lamp">
+        <circle cx="${x + 30}" cy="${y - 48}" r="28" fill="url(#lampGlow)"/>
+        <rect x="${x + 27.5}" y="${y - 47}" width="3" height="13" fill="#7b654d"/>
+        <path d="M${x + 20.5} ${y - 46} h17 l-4 -11 h-9z" fill="#ffd18a"/>
+        <ellipse cx="${x + 29}" cy="${dy}" rx="6.5" ry="2" fill="#6b523d"/>
+      </g>
+    </g>`
+  }
+  const tag = lying
+    ? { x: Math.round(x - 68 * s), y: 333 }
+    : { x: Math.round(x), y: Math.round(y + (st === 'working' ? 26 : 22)) }
+  const bubble = { x: Math.round(x + (st === 'presenting' ? 18 : 0)), y: Math.round(y - 126 * s) }
+  return {
+    svg: `<g class="person ${st}" data-mid="${esc(m.id)}" transform="${tf}">${inner}</g>${desk}`,
+    tag, bubble,
+  }
+}
+const SCENE_DEFS = `
+  <defs>
+    <linearGradient id="wallGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18223c"/><stop offset="1" stop-color="#0d1426"/></linearGradient>
+    <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c1939"/><stop offset="1" stop-color="#1c3159"/></linearGradient>
+    <linearGradient id="winSheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".07"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="floorGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2739"/><stop offset="1" stop-color="#171a2b"/></linearGradient>
+    <linearGradient id="boardGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b443b"/><stop offset="1" stop-color="#122e29"/></linearGradient>
+    <linearGradient id="sofaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9b797"/><stop offset="1" stop-color="#b89474"/></linearGradient>
+    <radialGradient id="lampGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd58e" stop-opacity=".5"/><stop offset=".55" stop-color="#ffc46a" stop-opacity=".16"/><stop offset="1" stop-color="#ffc46a" stop-opacity="0"/></radialGradient>
+    <clipPath id="winClip"><rect x="14" y="16" width="972" height="200" rx="4"/></clipPath>
+  </defs>`
+
+function renderScene() {
+  const members = VIEW?.members || []
+  const placed = assignSlots(members)
+  const parts = placed.map(personMarkup)
+  const scene = `<svg viewBox="0 0 1000 400" role="img" aria-label="AI 오피스 장면">${SCENE_DEFS}${ROOM_BG}${FURNITURE}<g>${parts.map((p) => p.svg).join('')}</g></svg>`
+  $('#sceneSvg').innerHTML = scene
+  const bubbles = [], tags = []
+  const byId = Object.fromEntries(members.map((m) => [m.id, m]))
+  placed.forEach(({ m, st, slot }, i) => {
+    const p = parts[i]
+    if (byId[m.id]) {
+      const label = `${m.name} · ${STATUS_LABEL[m.status] || m.status}${m.task ? ' · ' + m.task : ''}`
+      const tagX = Math.max(32, Math.min(968, p.tag.x))
+      tags.push(`<span class="tag ${esc(st)}" style="left:${(tagX / 1000 * 100).toFixed(2)}%;top:${(p.tag.y / 400 * 100).toFixed(2)}%" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`)
+      if (m.speech && st !== 'resting') {
+        const long = [...m.speech].length > 26 ? ' long' : ''
+        bubbles.push(`<div class="bubble${long}" style="left:${(p.bubble.x / 1000 * 100).toFixed(2)}%;top:${(p.bubble.y / 400 * 100).toFixed(2)}%">${esc(m.speech)}</div>`)
+      }
+    }
+  })
+  $('#bubbles').innerHTML = bubbles.join('')
+  $('#tags').innerHTML = tags.join('')
+  $('#mstrip').innerHTML = members.map((m) => `<span class="mc ${esc(m.status)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}<small>${esc(STATUS_LABEL[m.status] || m.status)}</small></span>`).join('')
+}
+
+// ── 파이프라인 ────────────────────────────────────────────────────────
+const STATUS_LABEL = { pending: '대기', in_progress: '진행 중', done: '완료', revision: '수정 중' }
+const SUB_LABEL = { design: '설계', build: '제작', test: '시험' }
+const ARROW = `<svg class="arr" viewBox="0 0 26 14" aria-hidden="true"><line x1="1" y1="7" x2="17" y2="7"/><path d="M16 2.5 L22.5 7 L16 11.5"/></svg>`
+function stageCardHtml(key, st) {
+  if (!st) return ''
+  const status = st.status || 'pending'
+  const who = key === 'instruction' ? '나' : key === 'final' ? '최종본' : (st.owner || '')
+  const role = key === 'instruction' ? '지시' : key === 'leader' ? '팀장' : key === 'review' ? '검토' : ''
+  const chip = (key === 'final' && status === 'pending') ? '' : `<span class="st ${esc(status)}">${status === 'done' ? '✓ ' : ''}${esc(STATUS_LABEL[status] || status)}</span>`
+  const detail = st.detail || (status === 'pending' ? '대기' : '')
+  return `<div class="stage ${esc(key)} ${esc(status)}">
+    <div class="hd"><span class="who">${esc(who)}</span>${role ? `<span class="role">${esc(role)}</span>` : ''}${chip}</div>
+    ${detail ? `<div class="txt">${esc(detail)}</div>` : ''}
+  </div>`
+}
+function subHtml(w) {
+  const ss = w.substeps || {}
+  const keys = Object.keys(SUB_LABEL).filter((k) => ss[k] !== undefined)
+  if (!keys.length) return ''
+  const any = keys.some((k) => ss[k] !== 'pending') || w.status === 'in_progress' || w.status === 'revision'
+  if (!any) return ''
+  const parts = keys.map((k) => {
+    const s = ss[k] || 'pending'
+    const text = s === 'done' ? `${SUB_LABEL[k]} ✓` : s === 'in_progress' ? `${SUB_LABEL[k]} 중` : SUB_LABEL[k]
+    return `<span class="ss ${esc(s)}">${esc(text)}</span>`
+  })
+  return `<div class="sub">${parts.join('<span class="dot">·</span>')}</div>`
+}
+function workerCardHtml(w) {
+  const status = w.status || 'pending'
+  const ref = w.member || w.name
+  return `<div class="stage wcard ${esc(status)}" data-w="${esc(ref)}" data-wname="${esc(w.name || '')}">
+    <div class="hd"><span class="who">${esc(w.name || '')}</span>${w.role ? `<span class="role">${esc(w.role)}</span>` : ''}<span class="st ${esc(status)}">${status === 'done' ? '✓ ' : ''}${esc(STATUS_LABEL[status] || status)}</span></div>
+    ${w.task ? `<div class="txt">${esc(w.task)}</div>` : ''}
+    ${subHtml(w)}
+  </div>`
+}
+function renderFlow() {
+  if (EMBED) return renderEmbedFlow()
+  const p = VIEW?.pipeline
+  const sub = $('#pipeSub')
+  if (!p) {
+    const sk = {
+      instruction: { owner: '대표님', status: 'pending', detail: '아래에 지시를 입력해 보세요' },
+      leader: { owner: '금콩', status: 'pending', detail: '일 나누기와 일정' },
+      workers: [
+        { member: 'gemini', name: '제미나이', role: '조사', task: '조사', status: 'pending' },
+        { member: 'gpt', name: 'GPT', role: '그림', task: '제작', status: 'pending' },
+        { member: 'gyulkong', name: '귤콩', role: '개발', task: '개발', status: 'pending' },
+      ],
+      review: { owner: '태콩', status: 'pending', detail: '글과 화면 확인' },
+      final: { status: 'pending', detail: '대기' },
+    }
+    $('#flow').className = 'flow skeleton'
+    $('#flow').innerHTML = stageCardHtml('instruction', sk.instruction) + ARROW + stageCardHtml('leader', sk.leader) + ARROW
+      + `<div class="workers">${sk.workers.map(workerCardHtml).join('')}</div>` + ARROW
+      + stageCardHtml('review', sk.review) + ARROW + stageCardHtml('final', sk.final)
+    sub.textContent = '지시를 기다리는 중'
+    drawRevisionArrow()
+    return
+  }
+  $('#flow').className = 'flow' + (p.status === 'done' ? ' done' : '')
+  const st = p.stages || {}
+  const workers = st.workers || []
+  $('#flow').innerHTML = stageCardHtml('instruction', st.instruction) + ARROW + stageCardHtml('leader', st.leader) + ARROW
+    + `<div class="workers">${workers.map(workerCardHtml).join('') || stageCardHtml('leader', { owner: '작업자', role: '분배 대기', status: 'pending' })}</div>` + ARROW
+    + stageCardHtml('review', st.review) + ARROW + stageCardHtml('final', st.final)
+  sub.textContent = `${p.title || ''}${p.revision?.active ? ' · 수정 루프' : ''}`
+  drawRevisionArrow()
+}
+function drawRevisionArrow() {
+  const svg = $('#revSvg'), wrap = $('#pipeWrap')
+  const p = VIEW?.pipeline
+  svg.innerHTML = ''
+  if (EMBED || !p) return
+  const reviewEl = [...wrap.querySelectorAll('.stage.review')][0]
+  const wEls = [...wrap.querySelectorAll('.wcard')]
+  if (!reviewEl || !wEls.length) return
+  const rev = p.revision || {}
+  const inProg = wEls.find((el) => el.classList.contains('in_progress') || el.classList.contains('revision'))
+  const targetId = rev.active ? rev.to : null
+  const target = (targetId && wEls.find((el) => el.dataset.w === targetId || el.dataset.wname === targetId)) || inProg
+  if (!target) return   // 수정 루프나 진행 중인 작업자가 없으면 「수정」선은 그리지 않는다
+  const wr = wrap.getBoundingClientRect(), rv = reviewEl.getBoundingClientRect(), wk = target.getBoundingClientRect()
+  if (!wr.width || !wr.height || !rv.height || !wk.height) return
+  svg.setAttribute('viewBox', `0 0 ${wr.width} ${wr.height}`)
+  svg.setAttribute('width', wr.width); svg.setAttribute('height', wr.height)
+  const note = esc(rev.note || '수정')
+  let d, lx, ly
+  if (!matchMedia('(max-width: 940px)').matches) {   // 가로 배치(PC): 검토 왼쪽 → 작업자·검토 사이 통로 → 작업자 아래 간격 → 작업자 카드로
+    const sx = rv.left - wr.left, sy = rv.top + rv.height / 2 - wr.top
+    const bx = Math.max(2, sx - 8)
+    const laneY = wk.bottom - wr.top + 8
+    const tx = wk.left + wk.width / 2 - wr.left
+    d = `M${sx},${sy} H${bx} V${laneY} H${tx} V${wk.bottom - wr.top + 4}`
+    lx = (bx + tx) / 2; ly = laneY
+  } else {   // 세로 배치(폴드·폰): 검토 왼쪽 → 왼쪽 통로 → 작업자 위 간격 → 작업자 카드로
+    const sx = rv.left - wr.left, sy = rv.top + rv.height / 2 - wr.top
+    const ch = 8
+    const laneY = wk.top - wr.top - 7
+    const tx = wk.left + wk.width / 2 - wr.left
+    d = `M${sx},${sy} H${ch} V${laneY} H${tx} V${wk.top - wr.top + 4}`
+    lx = ch + 20; ly = Math.max(14, Math.min(wr.height - 14, (sy + laneY) / 2))
+  }
+  const active = !!rev.active
+  svg.classList.toggle('active', active)
+  const w = note.length * 10 + 16
+  svg.innerHTML = `<defs><marker id="revArrow" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0.5 1 L6.5 4 L0.5 7" fill="${active ? '#ff9a3c' : '#8290b0'}" stroke="none"/></marker></defs>
+    <path class="revpath" d="${d}" marker-end="url(#revArrow)"/>
+    <g><rect class="revpill" x="${lx - w / 2}" y="${ly - 8}" width="${w}" height="16" rx="8"/><text class="revlabel" x="${lx}" y="${ly + 3.5}" text-anchor="middle">${note}</text></g>`
+}
+
+// ── 임베드용 압축 흐름도(방 카드 미리보기 상자 208dp 안에 들어가는 한 줄 흐름) ──
+const EARR_HTML = '<i class="earr" aria-hidden="true">→</i>'
+function embedNode(label, sub, status, cls) {
+  return `<div class="enode ${esc(cls || '')} ${esc(status || 'pending')}"><b>${esc(label)}</b><span>${esc(sub)}</span></div>`
+}
+function embedSubHtml(w) {
+  const ss = w.substeps || {}
+  const keys = Object.keys(SUB_LABEL).filter((k) => ss[k] !== undefined)
+  if (!keys.length) return ''
+  return keys.map((k) => {
+    const s = ss[k] || 'pending'
+    const text = s === 'done' ? `${SUB_LABEL[k]}✓` : s === 'in_progress' ? `${SUB_LABEL[k]}중` : SUB_LABEL[k]
+    return `<span class="${s === 'done' ? 'ok' : s === 'in_progress' ? 'ing' : ''}">${esc(text)}</span>`
+  }).join(' · ')
+}
+function renderEmbedFlow() {
+  const p = VIEW?.pipeline
+  const st = p?.stages || {}
+  const workers = p && Array.isArray(st.workers) && st.workers.length ? st.workers : [
+    { member: 'gemini', name: '제미나이', role: '조사', status: 'pending' },
+    { member: 'gpt', name: 'GPT', role: '그림', status: 'pending' },
+    { member: 'gyulkong', name: '귤콩', role: '개발', status: 'pending' },
+  ]
+  const stOf = (k) => p ? (st[k]?.status || 'pending') : 'pending'
+  const word = (status, doneText) => status === 'done' ? doneText + ' ✓' : status === 'revision' ? doneText + ' ↺' : status === 'in_progress' ? doneText + ' 중' : doneText + ' 대기'
+  const instr = embedNode('나', word(stOf('instruction'), '지시'), stOf('instruction'), 'instr')
+  const leader = embedNode(st.leader?.owner || '금콩', word(stOf('leader'), '팀장'), stOf('leader'), 'leader')
+  const review = embedNode(st.review?.owner || '태콩', word(stOf('review'), '검토'), stOf('review'), 'review')
+  const final = embedNode('최종본', stOf('final') === 'done' ? '✓ 완료' : '대기', stOf('final'), 'final')
+  const activeWs = workers.filter((w) => w.status === 'in_progress' || w.status === 'revision')
+  const mainWs = activeWs.slice(0, 2)
+  const mainHtml = mainWs.map((w) => {
+    const sub = embedSubHtml(w)
+    return `<div class="ewmain ${esc(w.status)}"><b>${esc(w.name || '')}</b>${w.role ? `<span class="erole">${esc(w.role)}</span>` : ''}<em>${esc(STATUS_LABEL[w.status] || w.status)}</em></div>${sub ? `<div class="ewsub">${sub}</div>` : ''}`
+  }).join('')
+  const revTo = p?.revision?.active ? (workers.find((w) => w.member === p.revision.to || w.name === p.revision.to)?.name || p.revision.to || '') : ''
+  const revHtml = revTo ? `<div class="erev">↺ ${esc(p.revision.note || '수정')} → ${esc(revTo)}</div>` : ''
+  const others = workers.map((w) => {
+    const s = w.status || 'pending'
+    const mark = s === 'done' ? '✓' : s === 'in_progress' || s === 'revision' ? '●' : '○'
+    return `<span class="eot ${esc(s)}">${mark} ${esc(w.name || '')}</span>`
+  }).join('')
+  const workersHtml = `<div class="ework${activeWs.length ? '' : ' empty'}">${mainHtml}${revHtml}<div class="eothers">${others}</div></div>`
+  $('#flow').className = 'eflow'
+  $('#flow').innerHTML = instr + EARR_HTML + leader + EARR_HTML + workersHtml + EARR_HTML + review + EARR_HTML + final
+}
+
+// ── 전체 렌더 ─────────────────────────────────────────────────────────
+function renderProjects() {
+  const list = $('#projects'), ps = VIEW?.projects || []
+  if (!ps.length) {
+    list.innerHTML = '<div class="proj-empty">아직 프로젝트가 없습니다.<br>아래 입력창에 지시를 내려 보세요.</div>'
+    return
+  }
+  const sel = PROJECT || VIEW?.pipeline?.id || VIEW?.activeProjectId
+  list.innerHTML = ps.map((p) => {
+    const cls = (p.status === 'done' ? 'done' : p.revision ? 'revision' : 'active') + (p.id === sel ? ' on' : '')
+    const sub = p.status === 'done' ? '완료' : p.revision ? '수정 중' : `작업 ${p.doneWorkers}/${p.workers}`
+    return `<button class="proj ${cls}" type="button" data-id="${esc(p.id)}"><span class="dot"></span><span class="ptx"><b>${esc(p.title)}</b><small>${esc(sub)}</small></span></button>`
+  }).join('')
+  for (const b of list.querySelectorAll('.proj')) b.onclick = () => {
+    if (PROJECT === b.dataset.id) return
+    PROJECT = b.dataset.id
+    closeSide()
+    renderProjects()
+    refresh(true)
+  }
+}
+function render() {
+  if (!VIEW) return
+  const room = VIEW.room
+  const title = room?.title || room?.id || ''
+  $('#roomSub').textContent = room ? `${title}${VIEW.projects?.length ? ' · 프로젝트 ' + VIEW.projects.length : ''}` : '대화방 없음'
+  document.title = `AI 오피스 · ${title || 'NORR'}`
+  renderScene()
+  renderProjects()
+  renderFlow()
+}
+async function refresh(force = false) {
+  if (!ROOM) return
+  try {
+    const q = new URLSearchParams()
+    if (PROJECT) q.set('project', PROJECT)
+    const j = await api('rooms/' + ROOM + '/office' + (q.toString() ? '?' + q : ''))
+    setConn(true)
+    if (PROJECT && !(j.projects || []).some((p) => p.id === PROJECT)) { PROJECT = null; const q2 = new URLSearchParams(); const j2 = await api('rooms/' + ROOM + '/office'); return applyView(j2, force) }
+    applyView(j, force)
+  } catch (e) {
+    setConn(false, e.message)
+    if (e.status === 403 || e.status === 401) setMsg('<b>방 주인 열쇠가 필요합니다</b><span>단톡에서 연결한 뒤 다시 열어 주세요.</span>' + (EMBED ? '' : '<a class="btn" href="/">단톡으로 가기</a>'))
+    else if (!VIEW) setMsg(`<b>불러오지 못했습니다</b><span>${esc(e.message)}</span>`)
+  }
+}
+function applyView(j, force) {
+  VIEW = j
+  if (j.projects?.length && PROJECT && !j.projects.some((p) => p.id === PROJECT)) PROJECT = null
+  const sig = JSON.stringify([j.projects, j.activeProjectId, j.pipeline, j.members])
+  if (force || sig !== LAST_SIG) { LAST_SIG = sig; render() }
+  if (j.projects?.length && !PROJECT) PROJECT = j.pipeline?.id || j.activeProjectId || null
+}
+
+// 남은 한도 게이지(peers?v=2의 피클 quotaRemainingPct) — 업무판 워크스페이스와 같은 모양
+const Q_COLORS = [['금콩', '#22c55e'], ['태콩', '#38bdf8'], ['귤콩', '#f472b6'], ['콩', '#f5b301'], ['쿵', '#c084fc'], ['GPT', '#10a37f'], ['제미나이', '#6ea8fe']]
+function quotaColor(name) { for (const [k, c] of Q_COLORS) if (String(name).includes(k)) return c; return '#93a0bd' }
+async function loadQuotas() {
+  if (EMBED) return
+  const el = $('#quotaList'); if (!el) return
+  try {
+    const j = await api('peers?v=2')
+    const rows = [], seen = new Set()
+    for (const m of j.machines || []) for (const s of m.sessions || []) {
+      const q = s.quota || {}
+      const pctRaw = s.quotaRemainingPct
+      const pct = typeof pctRaw === 'number' && Number.isFinite(pctRaw) ? Math.max(0, Math.min(100, Math.round(pctRaw))) : null
+      const out = !!q.exhausted || pct === 0
+      if (pct == null && !q.exhausted) continue
+      const name = String(s.name || '피클').split(' - ')[0]
+      if (!name || seen.has(name)) continue
+      seen.add(name)
+      const extra = typeof q.remaining === 'number' && typeof q.allowance === 'number' ? ` · ${q.remaining} / ${q.allowance}` : ''
+      const rst = q.resetAt ? ` · 리셋 ${String(q.resetAt).slice(0, 10)}` : ''
+      rows.push({ name, pct: pct == null ? 0 : pct, out, title: `${out ? '한도 소진' : `남음 ${pct == null ? 0 : pct}%`}${extra}${rst}` })
+    }
+    if (!rows.length) { el.innerHTML = '<div class="qempty">한도 정보 없음</div>'; return }
+    el.innerHTML = rows.map((r) => {
+      const c = quotaColor(r.name), cls = r.out ? ' out' : r.pct <= 20 ? ' low' : ''
+      return `<div class="qrow${cls}" title="${esc(r.title)}"><span class="qdot" style="background:${c}"></span><span class="qn">${esc(r.name)}</span><span class="qp">${r.out ? '한도 소진' : `남음 ${r.pct}%`}</span></div><div class="qbar"><i style="width:${r.out ? 100 : r.pct}%;background:${c}"></i></div>`
+    }).join('')
+  } catch (e) {
+    if (!el.children.length) el.innerHTML = '<div class="qempty">한도 정보 없음</div>'
+  }
+}
+
+// ── 방 목록·초기화 ────────────────────────────────────────────────────
+async function loadRooms() {
+  if (EMBED && ROOM) { await refresh(true); return }
+  try {
+    const j = await api('rooms')
+    ROOMS = j.rooms || []
+  } catch (e) {
+    if (!ROOM) { setConn(false, e.message); setMsg('<b>방 목록을 불러오지 못했습니다</b><span>' + esc(e.message) + '</span>' + (EMBED ? '' : '<a class="btn" href="/">단톡에서 연결하기</a>')); throw e }
+    return
+  }
+  const sel = $('#roomSel')
+  if (ROOMS.length) {
+    sel.hidden = false
+    sel.innerHTML = ROOMS.map((r) => `<option value="${esc(r.id)}">${esc(r.title || r.topic || r.id)}${r.archived ? ' (보관)' : ''}</option>`).join('')
+    if (!ROOM || !ROOMS.some((r) => r.id === ROOM)) {
+      let saved = null; try { saved = localStorage.getItem('aigit.officeRoom') } catch {}
+      ROOM = saved && ROOMS.some((r) => r.id === saved) ? saved : (ROOMS.find((r) => !r.archived) || ROOMS[0]).id
+    }
+    sel.value = ROOM
+    sel.onchange = () => {
+      ROOM = sel.value; PROJECT = null; LAST_SIG = ''
+      try { localStorage.setItem('aigit.officeRoom', ROOM) } catch {}
+      setMsg(''); refresh(true)
+    }
+  } else if (!ROOM) {
+    setMsg('<b>대화방이 없습니다</b><span>단톡에서 방을 만든 뒤 다시 열어 주세요.</span><a class="btn" href="/">단톡으로 가기</a>')
+    return
+  }
+  if (!ROOM) return
+  try { localStorage.setItem('aigit.officeRoom', ROOM) } catch {}
+  const link = ROOM ? '/?room=' + encodeURIComponent(ROOM) : '/'
+  $('#chatLink').href = link; $('#chatLink2').href = link
+  loadQuotas()
+  await refresh(true)
+}
+
+// ── 입력·사이드바 ─────────────────────────────────────────────────────
+$('#cmd').onsubmit = async (e) => {
+  e.preventDefault()
+  const inp = $('#cmdText'), text = inp.value.trim()
+  if (!text || SENDING) return
+  if (!ROOM) { toast('먼저 대화방을 선택해 주세요', true); return }
+  SENDING = true; $('#sendBtn').disabled = true
+  try {
+    const j = await api('rooms/' + ROOM + '/office/command', { text })
+    inp.value = ''
+    PROJECT = null
+    if (j.office) { VIEW = j.office; LAST_SIG = JSON.stringify([j.office.projects, j.office.activeProjectId, j.office.pipeline, j.office.members]); render() }
+    toast(j.created ? '새 프로젝트로 지시를 보냈습니다 · @금콩' : '프로젝트에 지시를 보냈습니다 · @금콩')
+    setTimeout(() => { refresh() }, 700)
+  } catch (err) {
+    toast('보내지 못했습니다: ' + err.message, true)
+  }
+  SENDING = false; $('#sendBtn').disabled = false
+  if (innerWidth > 780) inp.focus()
+}
+$('#newCmd').onclick = () => { closeSide(); $('#cmdText').focus() }
+function openSide() { $('#side').classList.add('open'); $('#backdrop').classList.add('on') }
+function closeSide() { $('#side').classList.remove('open'); $('#backdrop').classList.remove('on') }
+$('#menuBtn').onclick = openSide
+$('#sideClose').onclick = closeSide
+$('#backdrop').onclick = closeSide
+addEventListener('resize', () => { requestAnimationFrame(drawRevisionArrow) })
+new ResizeObserver(() => requestAnimationFrame(drawRevisionArrow)).observe($('#pipeWrap'))
+addEventListener('load', () => setTimeout(drawRevisionArrow, 250))
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
+
+setInterval(() => { if (!document.hidden) refresh() }, 2500)
+setInterval(() => { if (!document.hidden && !EMBED) loadQuotas() }, 60000)
+loadRooms().catch(() => {})
+</script>
+</body>
+</html>
