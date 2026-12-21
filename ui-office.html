@@ -102,27 +102,36 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .sprites,.bubbles,.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .actor{position:absolute;transform:translate(-50%,-100%);pointer-events:none;will-change:transform}
 .actor .bob{position:relative;height:100%;width:max-content;transform-origin:50% 100%}
-.actor img{display:block;position:relative;height:100%;width:auto;user-select:none;-webkit-user-drag:none;transform-origin:50% 100%;image-rendering:pixelated;filter:drop-shadow(2px 2px 0 rgba(0,0,0,.32))}
+.actor img{display:block;position:relative;height:100%;width:auto;user-select:none;-webkit-user-drag:none;transform-origin:50% 100%;image-rendering:pixelated;filter:drop-shadow(1.5px 1.5px 0 rgba(0,0,0,.28))}
 .actor.flip img{transform:scaleX(-1)}
+/* 발밑 바닥 그림자 — 캐릭터가 방 안 바닥·의자·소파에 딱 붙어 서게 한다 */
+.actor .shd{position:absolute;left:50%;bottom:-1.5%;width:60%;height:11%;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse at 50% 50%,rgba(22,13,5,.46) 0%,rgba(22,13,5,.27) 46%,rgba(22,13,5,0) 72%);pointer-events:none}
+.actor.sleeping .shd{width:86%;height:24%;bottom:-2%}
 /* 작업 중인 멤버 뒤로 타오르는 불꽃 아우라(카이로소프트 번링 이펙트) */
-.actor .aura{display:none;position:absolute;left:50%;bottom:-8%;height:112%;aspect-ratio:24/26;transform:translateX(-50%);background:url('/assets/office/fire-aura.png') 0 0/400% 100% no-repeat;image-rendering:pixelated;pointer-events:none;animation:fireFrames .56s linear infinite;filter:drop-shadow(0 0 6px rgba(255,150,40,.65))}
+.actor .aura{display:none;position:absolute;left:50%;bottom:-7%;height:110%;aspect-ratio:24/26;transform:translateX(-50%);background:url('/assets/office/fire-aura.png') 0 0/400% 100% no-repeat;image-rendering:pixelated;pointer-events:none;animation:fireFrames .56s linear infinite;filter:drop-shadow(0 0 5px rgba(255,150,40,.65))}
 .actor.st-working .aura{display:block}
 /* 4프레임 스프라이트 시트를 한 칸씩 끊어 보여 준다(배경 위치 %는 정렬 비율이라 33.333%씩) */
 @keyframes fireFrames{0%,24.99%{background-position:0% 0}25%,49.99%{background-position:33.333% 0}50%,74.99%{background-position:66.667% 0}75%,100%{background-position:100% 0}}
+/* 물 마시는 모션 — 픽셀 컵을 들고 홀짝이며 상체를 살짝 기울인다 */
+.actor .cup{display:none;position:absolute;right:-16%;top:8%;width:25%;height:auto;pointer-events:none;filter:drop-shadow(1px 1px 0 rgba(0,0,0,.4));animation:cupSip .52s steps(2,end) infinite}
+.actor.drinking .cup{display:block}
+.actor.drinking .bob{animation:sipBob .56s steps(2,end) infinite}
 .actor.st-working .bob{animation:workBob .52s steps(2,end) infinite}
-.actor.st-delivering .bob{animation:walk .46s steps(2,end) infinite}
+.actor.walking .bob{animation:walk .42s steps(2,end) infinite}
 .actor.st-presenting .bob{animation:presentBob .72s steps(2,end) infinite}
 .actor.st-waiting .bob{animation:waitBob 1.5s steps(2,end) infinite}
 .actor.st-resting .bob{animation:breathe 1.9s steps(2,end) infinite}
-@keyframes workBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
-@keyframes walk{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
-@keyframes presentBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
-@keyframes waitBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
-@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(1.5px)}}
+@keyframes workBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5%)}}
+@keyframes walk{0%,100%{transform:translateY(0)}50%{transform:translateY(-5.5%)}}
+@keyframes presentBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-4%)}}
+@keyframes waitBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2%)}}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(2%)}}
+@keyframes sipBob{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-2.5%) rotate(-2.5deg)}}
+@keyframes cupSip{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-12%) scale(1.1)}}
 .actor .zzz{position:absolute;right:-8%;top:-16%;display:flex;align-items:flex-end;gap:1px;color:#fff8e2;font-weight:900;line-height:1;pointer-events:none;text-shadow:1px 0 0 #3b2614,-1px 0 0 #3b2614,0 1px 0 #3b2614,0 -1px 0 #3b2614,1px 1px 0 #3b2614,-1px 1px 0 #3b2614,1px -1px 0 #3b2614,-1px -1px 0 #3b2614}
-.actor .zzz i{font-style:normal;font-size:11px;opacity:.45;animation:zzzFloat 2.4s steps(3,end) infinite}
-.actor .zzz i:nth-child(2){font-size:14px;animation-delay:.35s}
-.actor .zzz i:nth-child(3){font-size:18px;animation-delay:.7s}
+.actor .zzz i{font-style:normal;font-size:8px;opacity:.45;animation:zzzFloat 2.4s steps(3,end) infinite}
+.actor .zzz i:nth-child(2){font-size:10px;animation-delay:.35s}
+.actor .zzz i:nth-child(3){font-size:13px;animation-delay:.7s}
 @keyframes zzzFloat{0%{transform:translateY(3px);opacity:.15}45%{opacity:1}100%{transform:translateY(-7px);opacity:.2}}
 .bubble{position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:3px;background:#fffbe9;color:#2b1d10;border:2px solid #3b2614;border-radius:3px;padding:3px 8px;font-size:11.5px;font-weight:800;line-height:1.3;max-width:156px;text-align:center;box-shadow:2px 2px 0 rgba(0,0,0,.35);animation:pop .18s steps(2,end)}
 .bubble::after{content:'';position:absolute;left:50%;bottom:-5px;width:7px;height:7px;margin-left:-4px;background:#fffbe9;border-right:2px solid #3b2614;border-bottom:2px solid #3b2614;transform:rotate(45deg)}
@@ -424,59 +433,73 @@ function setMsg(html) {
 const SCENE_URL = '/assets/office/'
 const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung'])
 const spriteUrl = (id) => SCENE_URL + 'char-' + (SPRITE_IDS.has(id) ? id : 'kong') + '.png'
+// 캐릭터 크기·자리는 배경 가구(책상 의자·칠판·소파·정수기)에 맞춰 잡았다.
+// sizes: 서 있는 모습(stand)·소파에 누운 모습(sleep)의 높이(1000×400 장면 좌표 기준)
+// water: 정수기 앞 물 마시는 자리 · roam: 전달 담당이 돌아다니는 통로 경유지
 const OFFICE_TIERS = {
   small: {
     label: '소형 스튜디오', bg: 'office-bg-small.png',
+    sizes: { stand: 62, sleep: 44 },
+    water: { x: 672, y: 210 },
+    roam: [{ x: 642, y: 300 }, { x: 540, y: 332 }, { x: 672, y: 210 }, { x: 600, y: 366 }, { x: 462, y: 314 }, { x: 660, y: 262 }, { x: 612, y: 230 }],
     slots: {
-      // 책상 4개(작은 스튜디오)
-      working: [{ x: 418, y: 232, h: 90 }, { x: 292, y: 305, h: 90 }, { x: 572, y: 314, h: 90 }, { x: 443, y: 382, h: 88 }],
-      delivering: [{ x: 348, y: 222, h: 88 }, { x: 636, y: 270, h: 88, flip: true }, { x: 612, y: 344, h: 82, flip: true }],
-      // 작은 칠판
-      presenting: [{ x: 470, y: 178, h: 90 }, { x: 606, y: 182, h: 88, flip: true }, { x: 602, y: 214, h: 84, flip: true }],
-      // 작은 소파·커피 테이블 앞
-      waiting: [{ x: 655, y: 292, h: 86 }, { x: 800, y: 304, h: 86 }, { x: 606, y: 342, h: 84 }, { x: 520, y: 350, h: 82 }],
-      resting: [{ x: 800, y: 258, h: 74, sleep: true, tagY: 282 }, { x: 610, y: 366, h: 62, sleep: true, tagY: 370 }, { x: 712, y: 374, h: 58, sleep: true, flip: true, tagY: 376 }, { x: 540, y: 330, h: 58, sleep: true, flip: true, tagY: 340 }],
+      // 책상 4개 의자 자리
+      working: [{ x: 415, y: 231 }, { x: 288, y: 301 }, { x: 565, y: 301 }, { x: 435, y: 368 }],
+      delivering: [{ x: 606, y: 232 }, { x: 644, y: 306, flip: true }, { x: 528, y: 338, flip: true }],
+      // 작은 칠판 앞
+      presenting: [{ x: 532, y: 188 }, { x: 578, y: 192, flip: true }, { x: 612, y: 210, flip: true }],
+      // 소파·커피 테이블 앞 통로
+      waiting: [{ x: 612, y: 300 }, { x: 660, y: 292 }, { x: 590, y: 332 }, { x: 646, y: 352 }],
+      resting: [
+        { x: 786, y: 266, sleep: true, tagY: 270 }, { x: 644, y: 354, sleep: true, tagY: 358 },
+        { x: 730, y: 368, sleep: true, flip: true, tagY: 372 }, { x: 536, y: 344, sleep: true, flip: true, tagY: 348 },
+      ],
     },
   },
   medium: {
     label: '중형 오피스', bg: 'office-bg.png',
+    sizes: { stand: 58, sleep: 40 },
+    water: { x: 740, y: 210 },
+    roam: [{ x: 640, y: 300 }, { x: 740, y: 210 }, { x: 700, y: 262 }, { x: 612, y: 206 }, { x: 462, y: 230 }, { x: 690, y: 238 }, { x: 656, y: 350 }],
     slots: {
       // 개발 책상 존(왼쪽·가운데) — 책상 의자 자리
       working: [
-        { x: 372, y: 212, h: 90 }, { x: 496, y: 276, h: 90 }, { x: 258, y: 250, h: 90 }, { x: 402, y: 322, h: 90 },
-        { x: 154, y: 312, h: 90 }, { x: 302, y: 378, h: 88 }, { x: 508, y: 378, h: 86 },
+        { x: 365, y: 203 }, { x: 258, y: 266 }, { x: 154, y: 323 }, { x: 510, y: 276 },
+        { x: 403, y: 333 }, { x: 301, y: 388, tagY: 376 }, { x: 632, y: 392, tagY: 380 },
       ],
       // 결과를 들고 다니는 통로(책상 ↔ 칠판·휴게존)
-      delivering: [{ x: 462, y: 206, h: 88 }, { x: 648, y: 262, h: 88, flip: true }, { x: 668, y: 240, h: 84, flip: true }],
+      delivering: [{ x: 462, y: 230 }, { x: 640, y: 300, flip: true }, { x: 690, y: 240, flip: true }],
       // 팀장 칠판·발표대 존(위쪽 가운데)
-      presenting: [{ x: 552, y: 192, h: 92 }, { x: 630, y: 196, h: 88, flip: true }, { x: 676, y: 228, h: 84, flip: true }],
+      presenting: [{ x: 540, y: 180 }, { x: 600, y: 188, flip: true }, { x: 660, y: 200, flip: true }],
       // 대기 — 휴게 라운지 앞 통로
-      waiting: [{ x: 696, y: 318, h: 88 }, { x: 640, y: 372, h: 84 }, { x: 706, y: 222, h: 86 }, { x: 662, y: 374, h: 82 }],
+      waiting: [{ x: 664, y: 300 }, { x: 706, y: 262 }, { x: 648, y: 348 }, { x: 714, y: 336 }],
       // 휴식 — 소파 위 + 휴게존 바닥에서 낮잠
       resting: [
-        { x: 792, y: 286, h: 76, sleep: true, tagY: 308 }, { x: 884, y: 340, h: 66, sleep: true, flip: true, tagY: 352 },
-        { x: 700, y: 352, h: 62, sleep: true, tagY: 356 }, { x: 694, y: 232, h: 60, sleep: true, flip: true, tagY: 240 },
+        { x: 760, y: 268, sleep: true, tagY: 272 }, { x: 850, y: 254, sleep: true, flip: true, tagY: 258 },
+        { x: 716, y: 318, sleep: true, tagY: 322 }, { x: 740, y: 350, sleep: true, flip: true, tagY: 354 },
       ],
     },
   },
   large: {
     label: '대형 본사', bg: 'office-bg-large.png',
+    sizes: { stand: 46, sleep: 32 },
+    water: { x: 908, y: 274 },
+    roam: [{ x: 700, y: 325 }, { x: 770, y: 345 }, { x: 908, y: 274 }, { x: 640, y: 200 }, { x: 560, y: 330 }, { x: 690, y: 280 }, { x: 630, y: 262 }],
     slots: {
-      // 12개 책상·회의실·서버실이 있는 확장 본사
+      // 12개 책상 의자 자리
       working: [
-        { x: 305, y: 170, h: 88 }, { x: 205, y: 220, h: 88 }, { x: 465, y: 248, h: 88 }, { x: 268, y: 286, h: 88 },
-        { x: 560, y: 308, h: 88 }, { x: 402, y: 310, h: 88 }, { x: 155, y: 264, h: 88 }, { x: 335, y: 230, h: 88 },
-        { x: 522, y: 322, h: 88 }, { x: 198, y: 328, h: 88 }, { x: 328, y: 348, h: 88 }, { x: 448, y: 366, h: 88 },
-        { x: 360, y: 380, h: 84 },
+        { x: 300, y: 159 }, { x: 210, y: 203 }, { x: 391, y: 211 }, { x: 122, y: 251 },
+        { x: 301, y: 256 }, { x: 484, y: 248 }, { x: 214, y: 301 }, { x: 396, y: 296 },
+        { x: 578, y: 296 }, { x: 309, y: 348 }, { x: 491, y: 348 }, { x: 404, y: 386, tagY: 376 },
       ],
-      delivering: [{ x: 555, y: 236, h: 88 }, { x: 645, y: 335, h: 88, flip: true }, { x: 498, y: 226, h: 84, flip: true }],
-      // 위쪽 칠판·회의실 발표 존
-      presenting: [{ x: 482, y: 142, h: 88 }, { x: 560, y: 232, h: 86 }, { x: 650, y: 228, h: 84, flip: true }],
-      // 오른쪽 확장 라운지
-      waiting: [{ x: 705, y: 305, h: 86 }, { x: 690, y: 360, h: 84 }, { x: 890, y: 372, h: 82 }, { x: 650, y: 258, h: 84 }],
+      delivering: [{ x: 630, y: 262 }, { x: 700, y: 325, flip: true }, { x: 600, y: 330 }],
+      // 회의실 칠판 앞
+      presenting: [{ x: 494, y: 140 }, { x: 516, y: 148, flip: true }, { x: 602, y: 150, flip: true }],
+      // 오른쪽 확장 라운지 통로
+      waiting: [{ x: 700, y: 290 }, { x: 660, y: 262 }, { x: 720, y: 330 }, { x: 646, y: 318 }],
       resting: [
-        { x: 772, y: 240, h: 62, sleep: true, tagY: 262 }, { x: 884, y: 322, h: 66, sleep: true, flip: true, tagY: 346 },
-        { x: 760, y: 300, h: 58, sleep: true, tagY: 322 }, { x: 660, y: 320, h: 60, sleep: true, tagY: 326 },
+        { x: 780, y: 258, sleep: true, tagY: 262 }, { x: 772, y: 302, sleep: true, flip: true, tagY: 306 },
+        { x: 862, y: 306, sleep: true, flip: true, tagY: 310 }, { x: 706, y: 356, sleep: true, tagY: 360 },
       ],
     },
   },
@@ -503,23 +526,108 @@ function assignSlots(members, slots) {
     by[st].forEach((m, i) => {
       const base = list[Math.min(i, list.length - 1)]
       const slot = { ...base }
-      if (i >= list.length) {   // 자리가 모자라면 옆으로 조금씩 비켜 세운다
-        slot.x = Math.min(972, Math.max(28, base.x + (i - list.length + 1) * 22))
-        slot.h = Math.round(base.h * .88)
-      }
+      if (i >= list.length) slot.x = Math.min(972, Math.max(28, base.x + (i - list.length + 1) * 22))   // 자리가 모자라면 옆으로 조금씩 비켜 세운다
       out.push({ m, st, slot, i })
     })
   }
   // 아래(y가 큰) 사람일수록 나중에 그려 앞으로 오게 한다
   return out.sort((a, b) => a.slot.y - b.slot.y)
 }
+const CUP_HTML = '<svg class="cup" viewBox="0 0 12 14" shape-rendering="crispEdges" aria-hidden="true"><rect x="1" y="2" width="10" height="2" fill="#d9f1ff"/><rect x="2" y="4" width="8" height="9" fill="#eef9ff"/><rect x="3" y="6" width="6" height="6" fill="#57b8ff"/><rect x="4" y="5" width="1" height="1" fill="#9bdcff"/><rect x="6" y="4" width="1" height="1" fill="#9bdcff"/><rect x="2" y="12" width="8" height="1" fill="#b9dcf0"/><rect x="10" y="0" width="1" height="1" fill="#4db7ff"/><rect x="9" y="1" width="3" height="2" fill="#4db7ff"/><rect x="10" y="3" width="1" height="1" fill="#4db7ff"/></svg>'
 function actorHtml({ m, st, slot }) {
   const src = slot.sleep ? SCENE_URL + 'char-sleep.png' : spriteUrl(m.id)
   const x = (slot.x / 10).toFixed(2), y = (slot.y / 4).toFixed(2), h = (slot.h / 4).toFixed(2)
   const cls = `actor st-${st}${slot.sleep ? ' sleeping' : ''}${slot.flip ? ' flip' : ''}`
   const aura = st === 'working' && !slot.sleep ? '<span class="aura" aria-hidden="true"></span>' : ''
   const zzz = slot.sleep ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
-  return `<div class="${cls}" data-mid="${esc(m.id)}" style="left:${x}%;top:${y}%;height:${h}%">${aura}<div class="bob"><img src="${src}" alt="" draggable="false"></div>${zzz}</div>`
+  return `<div class="${cls}" data-mid="${esc(m.id)}" style="left:${x}%;top:${y}%;height:${h}%"><span class="shd" aria-hidden="true"></span>${aura}<div class="bob"><img src="${src}" alt="" draggable="false">${CUP_HTML}</div>${zzz}</div>`
+}
+// ── 장면 모션: 앉기(작업) · 서기(발표·대기) · 돌아다니기(전달) · 물 마시기(대기) · 소파에서 쉬기(휴식) ──
+// 자리(slot)는 캐릭터의 시작 위치이고, 아래 타이머가 자리를 옮기며 모션을 바꾼다.
+let AMB_T = []
+function clearAmbient() { for (const t of AMB_T) clearTimeout(t); AMB_T = [] }
+const amb = (fn, ms) => { const t = setTimeout(fn, ms); AMB_T.push(t); return t }
+function setPos(a, x, y, ms) {
+  a.x = x; a.y = y
+  const tr = ms > 0 ? `left ${ms}ms linear, top ${ms}ms linear` : ''
+  a.el.style.transition = tr
+  a.el.style.left = (x / 10).toFixed(2) + '%'
+  a.el.style.top = (y / 4).toFixed(2) + '%'
+  if (a.tag) {
+    const tx = Math.max(26, Math.min(974, x)), ty = Math.min(376, a.tagY ?? (y + 1))
+    a.tag.style.transition = tr
+    a.tag.style.left = (tx / 10).toFixed(2) + '%'
+    a.tag.style.top = (ty / 4).toFixed(2) + '%'
+  }
+  if (a.bub) {
+    const bx = Math.max(74, Math.min(926, x + a.bubDx)), by = Math.max(34, y - a.h - 4)
+    a.bub.style.transition = tr
+    a.bub.style.left = (bx / 10).toFixed(2) + '%'
+    a.bub.style.top = (by / 4).toFixed(2) + '%'
+  }
+}
+function walk(a, x, y, ms, done) {
+  const dx = x - a.x
+  if (Math.abs(dx) > 3) a.el.classList.toggle('flip', dx < 0)   // 가는 쪽을 바라보게 좌우를 뒤집는다
+  a.el.classList.remove('drinking')
+  a.el.classList.add('walking')
+  a.tagY = null   // 걸어 다닐 때는 이름표가 발밑을 따라간다
+  setPos(a, x, y, ms)
+  amb(() => {
+    a.el.classList.remove('walking')
+    a.el.style.transition = ''
+    if (a.tag) a.tag.style.transition = ''
+    if (a.bub) a.bub.style.transition = ''
+    if (done) done()
+  }, ms)
+}
+function startRoam(a, tier) {
+  const route = tier.roam || []
+  if (!route.length) return
+  let idx = 0
+  const hop = () => {
+    const wp = route[idx % route.length]; idx++
+    const dist = Math.hypot(wp.x - a.x, wp.y - a.y)
+    const ms = Math.max(1100, Math.min(2600, Math.round(dist * 26)))
+    walk(a, wp.x, wp.y, ms, () => amb(hop, 650 + Math.random() * 900))
+  }
+  amb(hop, 120 + Math.random() * 200)
+}
+function startWaterBreak(a, tier, first) {
+  const w = tier.water
+  if (!w) return
+  const sip = (after) => {
+    a.el.classList.remove('walking')
+    a.el.classList.add('drinking')
+    amb(() => { a.el.classList.remove('drinking'); after() }, 3600 + Math.random() * 900)
+  }
+  const backToSlot = (then) => walk(a, a.slot.x, a.slot.y, 1500, () => { a.el.classList.toggle('flip', a.baseFlip); if (then) then() })
+  const breakCycle = () => walk(a, w.x, w.y, 1500, () => sip(() => backToSlot(() => amb(breakCycle, 6500 + Math.random() * 4000))))
+  if (first) {
+    // 첫 대기자는 정수기 앞에서 장면을 시작한다 — 물 마시는 모션이 바로 살아 있어 보인다
+    setPos(a, w.x, w.y, 0)
+    a.tagY = null
+    sip(() => backToSlot(() => amb(breakCycle, 5500 + Math.random() * 3000)))
+  } else {
+    amb(breakCycle, 4500 + Math.random() * 4000)
+  }
+}
+function startAmbient(placed, tier) {
+  clearAmbient()
+  const byMid = (root) => { const mp = new Map(); for (const el of root.children) if (el.dataset.mid != null) mp.set(el.dataset.mid, el); return mp }
+  const actorEls = byMid($('#sprites')), tagEls = byMid($('#tags')), bubEls = byMid($('#bubbles'))
+  let waitSeen = 0
+  for (const p of placed) {
+    const key = String(p.m.id), el = actorEls.get(key)
+    if (!el || p.slot.sleep) continue
+    const a = {
+      el, tag: tagEls.get(key) || null, bub: bubEls.get(key) || null,
+      slot: p.slot, st: p.st, h: p.slot.h, x: p.slot.x, y: p.slot.y,
+      baseFlip: !!p.slot.flip, tagY: p.slot.tagY, bubDx: (p.st === 'delivering' || p.st === 'presenting') ? 20 : 0,
+    }
+    if (p.st === 'delivering') startRoam(a, tier)
+    else if (p.st === 'waiting') { startWaterBreak(a, tier, waitSeen === 0); waitSeen++ }
+  }
 }
 const BULB_HTML = '<img class="bulb" src="/assets/office/bulb.png" alt="" draggable="false">'
 let SCENE_TIER = ''
@@ -545,24 +653,26 @@ function renderScene() {
   const tier = OFFICE_TIERS[tierKey]
   applySceneTier(tierKey, tier)
   const placed = assignSlots(members, tier.slots)
+  for (const p of placed) if (!p.slot.h) p.slot.h = p.slot.sleep ? tier.sizes.sleep : tier.sizes.stand
   $('#sprites').innerHTML = placed.map(actorHtml).join('')
   const bubbles = [], tags = []
   placed.forEach(({ m, st, slot }) => {
     const label = `${m.name} · ${STATUS_LABEL[m.status] || m.status}${m.task ? ' · ' + m.task : ''}`
     const tagX = Math.max(26, Math.min(974, slot.x))
     const tagY = Math.min(376, slot.tagY ?? (slot.y + 1))
-    tags.push(`<span class="tag ${esc(st)}" style="left:${(tagX / 10).toFixed(2)}%;top:${(tagY / 4).toFixed(2)}%" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`)
+    tags.push(`<span class="tag ${esc(st)}" data-mid="${esc(m.id)}" style="left:${(tagX / 10).toFixed(2)}%;top:${(tagY / 4).toFixed(2)}%" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`)
     const speech = String(m.speech || '') || (st === 'delivering' ? '완료!' : '')
     if (speech && st !== 'resting') {
       const long = [...speech].length > 24 ? ' long' : ''
       const bx = Math.max(74, Math.min(926, slot.x + (st === 'delivering' || st === 'presenting' ? 20 : 0)))
       const by = Math.max(34, slot.y - slot.h - 4)
-      bubbles.push(`<div class="bubble${long}" style="left:${(bx / 10).toFixed(2)}%;top:${(by / 4).toFixed(2)}%">${st === 'delivering' ? BULB_HTML : ''}${esc(speech)}</div>`)
+      bubbles.push(`<div class="bubble${long}" data-mid="${esc(m.id)}" style="left:${(bx / 10).toFixed(2)}%;top:${(by / 4).toFixed(2)}%">${st === 'delivering' ? BULB_HTML : ''}${esc(speech)}</div>`)
     }
   })
   $('#bubbles').innerHTML = bubbles.join('')
   $('#tags').innerHTML = tags.join('')
   $('#mstrip').innerHTML = members.map((m) => `<span class="mc ${esc(m.status)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}<small>${esc(STATUS_LABEL[m.status] || m.status)}</small></span>`).join('')
+  startAmbient(placed, tier)
 }
 
 // ── 파이프라인 ────────────────────────────────────────────────────────
