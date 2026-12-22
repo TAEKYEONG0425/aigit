@@ -5,18 +5,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 
-export const MEMBER_STATUSES = ['working', 'delivering', 'presenting', 'waiting', 'resting']
+export const MEMBER_STATUSES = ['working', 'meeting', 'delivering', 'presenting', 'waiting', 'resting', 'off_work']
 export const STAGE_STATUSES = ['pending', 'in_progress', 'done', 'revision']
 export const WORKER_STATUSES = ['pending', 'in_progress', 'done', 'revision']
 export const SUBSTEP_KEYS = ['design', 'build', 'test']
 export const SUBSTEP_LABELS = { design: '설계', build: '제작', test: '시험' }
-export const SCENES = { working: 'desk', delivering: 'walk', presenting: 'board', waiting: 'chair', resting: 'sofa' }
-export const MEMBER_STATUS_LABELS = { working: '작업 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식' }
-// 오피스 방 크기 단계(12-22): 단톡방 활성 인원에 맞춰 소형(1~4)·중형(5~8)·대형(9+) 배경을 고른다
-export const OFFICE_TIER_MAX = { small: 4, medium: 8 }
+export const SCENES = { working: 'desk', meeting: 'meeting', delivering: 'walk', presenting: 'board', waiting: 'chair', resting: 'sofa', off_work: 'away' }
+export const MEMBER_STATUS_LABELS = { working: '작업 중', meeting: '회의 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식', off_work: '퇴근' }
+// 오피스 방 크기 4단계(12-22): 회사원(대표 사장 태경 제외) 인원에 맞춰 배경을 고른다.
+// t1 3~4명(소형) · t2 5~6명(중소형) · t3 7~8명(중형) · t4 9~10명 이상(대형)
+export const OFFICE_TIER_MAX = { t1: 4, t2: 6, t3: 8 }
+export const OFFICE_TIER_ALIASES = { small: 't1', medium: 't3', large: 't4' }
 export function officeTier(count) {
   const n = Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0
-  return n <= OFFICE_TIER_MAX.small ? 'small' : n <= OFFICE_TIER_MAX.medium ? 'medium' : 'large'
+  return n <= OFFICE_TIER_MAX.t1 ? 't1' : n <= OFFICE_TIER_MAX.t2 ? 't2' : n <= OFFICE_TIER_MAX.t3 ? 't3' : 't4'
 }
 export const STAGE_LABELS = { instruction: '지시', leader: '팀장 분배', review: '검토', final: '최종본' }
 
@@ -98,7 +100,9 @@ const MEMBER_STATUS_MAP = {
   delivering: 'delivering', deliver: 'delivering', 전달: 'delivering', 전달중: 'delivering', 전달중: 'delivering', 가져옴: 'delivering',
   presenting: 'presenting', present: 'presenting', 발표: 'presenting', 분배: 'presenting', 칠판: 'presenting',
   waiting: 'waiting', wait: 'waiting', 대기: 'waiting', 기다림: 'waiting', 기다리는중: 'waiting',
-  resting: 'resting', rest: 'resting', idle: 'resting', off: 'resting', 휴식: 'resting', 쉬는중: 'resting', '쉬는 중': 'resting',
+  resting: 'resting', rest: 'resting', idle: 'resting', off: 'resting', sleep: 'resting', 자는중: 'resting', 수면: 'resting', 휴식: 'resting', 쉬는중: 'resting', '쉬는 중': 'resting',
+  meeting: 'meeting', meet: 'meeting', discuss: 'meeting', discussing: 'meeting', 회의: 'meeting', 회의중: 'meeting', '회의 중': 'meeting', 협의: 'meeting', 논의: 'meeting',
+  off_work: 'off_work', offwork: 'off_work', 'off-work': 'off_work', offline: 'off_work', away: 'off_work', out: 'off_work', 퇴근: 'off_work', 퇴근함: 'off_work', 부재: 'off_work', 자리비움: 'off_work',
 }
 const normKey = (v) => String(v ?? '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
 export const normWorkerStatus = (v) => WORKER_STATUS_MAP[normKey(v)] || null
@@ -404,7 +408,7 @@ export function applyUpdate(state, body = {}, { now = Date.now() } = {}) {
     const stRaw = typeof item === 'string' ? 'auto' : item.status
     if (stRaw === null || stRaw === '' || /^(auto|infer|clear|자동)$/i.test(String(stRaw ?? '').trim())) { delete state.members[info.id]; continue }
     const status = normMemberStatus(stRaw)
-    if (!status) throw new Error(`멤버 상태가 올바르지 않습니다(working/delivering/presenting/waiting/resting): ${stRaw}`)
+    if (!status) throw new Error(`멤버 상태가 올바르지 않습니다(working/meeting/delivering/presenting/waiting/resting/off_work): ${stRaw}`)
     const rec = state.members[info.id] || {}
     state.members[info.id] = {
       status,
