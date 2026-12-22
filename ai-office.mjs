@@ -12,6 +12,27 @@ export const SUBSTEP_KEYS = ['design', 'build', 'test']
 export const SUBSTEP_LABELS = { design: '설계', build: '제작', test: '시험' }
 export const SCENES = { working: 'desk', meeting: 'meeting', delivering: 'walk', presenting: 'board', waiting: 'chair', resting: 'sofa', off_work: 'away' }
 export const MEMBER_STATUS_LABELS = { working: '작업 중', meeting: '회의 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식', off_work: '퇴근' }
+// 자동 퇴근(12-22 대표님 확정): 활동 중(working·meeting·presenting·delivering)이 아닌 직원이 마지막 활동 뒤 8시간 이상 쉬면 자동으로 off_work(퇴근).
+// 퇴근은 저장하지 않고 화면 모델을 만들 때마다 계산한다 — 다시 불리거나 메시지·작업이 시작되면(활동 시각 갱신) 바로 출근한다.
+// 사장님(태경)은 대표 책상 상주라 자동 퇴근 대상에서 뺀다.
+export const AUTO_OFFWORK_MS = 8 * 60 * 60 * 1000
+export const AUTO_OFFWORK_REASON = 'idle_8h'
+export const ACTIVE_MEMBER_STATUSES = ['working', 'meeting', 'delivering', 'presenting']
+const ACTIVE_STATUS_SET = new Set(ACTIVE_MEMBER_STATUSES)
+export function isBossMember(m) {
+  if (!m) return false
+  const id = String(typeof m === 'object' ? (m.id ?? m.member ?? '') : m).normalize('NFKC').trim().toLowerCase()
+  const name = String(typeof m === 'object' ? (m.name ?? m.member ?? '') : '').normalize('NFKC').trim()
+  return id === 'taekyeong' || name.split(' - ')[0].trim() === '태경'
+}
+/** 8시간 이상 미활동으로 자동 퇴근할지 판정한다. 활동 중 상태·사장(태경)·활동 기록 없음은 null */
+export function autoOffworkReason(meta, status, lastActiveAt, now, { idleMs = AUTO_OFFWORK_MS } = {}) {
+  if (isBossMember(meta)) return null
+  if (ACTIVE_STATUS_SET.has(String(status || ''))) return null
+  if (!Number.isFinite(lastActiveAt) || lastActiveAt <= 0) return null
+  if (!Number.isFinite(now) || now - lastActiveAt < idleMs) return null
+  return AUTO_OFFWORK_REASON
+}
 // 오피스 방 크기 4단계(12-22): 회사원(대표 사장 태경 제외) 인원에 맞춰 배경을 고른다.
 // t1 3~4명(소형) · t2 5~6명(중소형) · t3 7~8명(중형) · t4 9~10명 이상(대형)
 export const OFFICE_TIER_MAX = { t1: 4, t2: 6, t3: 8 }
@@ -474,13 +495,53 @@ function inferMember(meta, project, room, now) {
   return out('resting', '', '', 'default')
 }
 
-function memberView(meta, state, project, room, now) {
+/** 멤버의 마지막 활동 시각(ms): 명시 상태·답하는 중(active)·멤버가 남긴 메시지·작업 카드/단계 시각 중 가장 최신값. 기록이 없으면 null */
+export function memberLastActiveAt(meta, state, projects, room) {
+  let last = 0
+  const ex = state?.members?.[meta.id]
+  if (ex && Number.isFinite(ex.at)) last = Math.max(last, ex.at)
+  const myPeople = new Set((room?.people || []).filter((p) => participantMember(p)?.id === meta.id).map((p) => p.id))
+  for (const pid of myPeople) {
+    const act = room?.active?.[pid]
+    if (Number.isFinite(act)) last = Math.max(last, act)
+  }
+  for (const m of room?.messages || []) {
+    if (!Number.isFinite(m?.at) || m.kind === 'owner' || m.kind === 'note' || m.kind === 'card') continue
+    if (m.by && myPeople.has(m.by)) { last = Math.max(last, m.at); continue }
+    if (resolveMember(String(m.from || '').split(' - ')[0])?.id === meta.id) last = Math.max(last, m.at)
+  }
+  for (const project of Array.isArray(projects) ? projects : (projects ? [projects] : [])) {
+    for (const w of project?.stages?.workers || []) {
+      if ((w.member === meta.id || resolveMember(w.name)?.id === meta.id) && Number.isFinite(w.updatedAt)) last = Math.max(last, w.updatedAt)
+    }
+    for (const key of ['leader', 'review', 'final']) {
+      const stg = project?.stages?.[key]
+      if (stg && Number.isFinite(stg.at) && resolveMember(stg.owner)?.id === meta.id) last = Math.max(last, stg.at)
+    }
+  }
+  return last || null
+}
+
+function memberView(meta, state, project, room, now, projects = project ? [project] : []) {
   const base = publicMember(meta)
   const ex = state.members?.[meta.id]
+  const lastActiveAt = memberLastActiveAt(meta, state, projects, room)
+  const inferred = inferMember(meta, project, room, now)
+  let view
   if (ex && MEMBER_STATUSES.includes(ex.status)) {
-    return { ...base, status: ex.status, scene: SCENES[ex.status], speech: ex.speech || '', task: ex.task || '', source: 'explicit', updatedAt: ex.at || null }
+    // 다시 호출·메시지·작업 시작이 명시 상태보다 뒤(더 최신 활동)라면 명시 상태는 낡은 것 — 그 활동(추론)을 따른다(자동 퇴근 뒤 출근)
+    const woken = lastActiveAt != null && Number.isFinite(ex.at) && lastActiveAt > ex.at && !ACTIVE_STATUS_SET.has(ex.status) && ACTIVE_STATUS_SET.has(inferred.status)
+    view = woken
+      ? { ...base, ...inferred }
+      : { ...base, status: ex.status, scene: SCENES[ex.status], speech: ex.speech || '', task: ex.task || '', source: 'explicit', updatedAt: ex.at || null }
+  } else {
+    view = { ...base, ...inferred }
   }
-  return { ...base, ...inferMember(meta, project, room, now) }
+  view.lastActiveAt = lastActiveAt
+  // 8시간 이상 미활동이면 자동 퇴근(off_work) — 기존 퇴근 빈 자리 표시를 그대로 쓴다
+  const why = view.status === 'off_work' ? null : autoOffworkReason(meta, view.status, lastActiveAt, now)
+  if (why) view = { ...view, status: 'off_work', scene: SCENES.off_work, speech: '', task: '', reason: why }
+  return view
 }
 
 /** GET /api/rooms/:id/office 응답 모델. projectId를 주면 그 프로젝트를 pipeline으로 골라 준다 */
@@ -498,7 +559,7 @@ export function buildOfficeView(state, room, { projectId = null, now = Date.now(
     createdAt: chosen.createdAt, updatedAt: chosen.updatedAt, completedAt: chosen.completedAt || null,
     stages: chosen.stages, revision: chosen.revision || { active: false, from: 'review', to: null, note: '수정', count: 0 },
   }) : null
-  const members = MEMBERS.map((m) => memberView(m, st, chosen, room, now))
+  const members = MEMBERS.map((m) => memberView(m, st, chosen, room, now, st.projects))
   const activePeople = room && Array.isArray(room.people) ? room.people.filter((p) => p.state !== 'left').length : 0
   return {
     ok: true,
