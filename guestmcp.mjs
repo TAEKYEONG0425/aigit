@@ -228,7 +228,7 @@ export function guestMcp({ W, rooms, R, save, bump, pushOrca, HOME, isGuest, gue
     for (const { id, s } of pick.values()) {
       const p = meIn(r, s.gid)
       const k = s.gid + '|' + r.id; if (timers.has(k)) continue
-      const last = r.messages.at(-1), quick = !!last && last.by !== p.id && (mentions(r, p, last) || (last.kind === 'owner' && !(() => { try { return R.called(r, last.text || '').length > 0 } catch { return false } })()))   // 방 주인 글·나를 부른 글은 기다리지 않고 바로
+      const last = r.messages.at(-1), quick = !!last && last.by !== p.id && (mentions(r, p, last) || (last.kind === 'owner' && !(() => { try { return R.addressed(r, last.text || '') } catch { return false } })()))   // 방 주인 글·나를 부른 글은 기다리지 않고 바로
       timers.set(k, setTimeout(() => { timers.delete(k); fire(id, r.id).catch((e) => log('MCP 이벤트 오류', e.message)) }, quick ? 0 : 800))   // 짧게 묶는다(3초는 답이 늦게 느껴짐)
     }
   }
@@ -240,7 +240,7 @@ export function guestMcp({ W, rooms, R, save, bump, pushOrca, HOME, isGuest, gue
        only = s.args.only || 'owner_or_mention'
     const fresh = r.messages.slice(Math.max(0, from)).filter((m) => m.kind !== 'note' && m.by !== p.id)
     s.seen[rid] = r.messages.length; S.write(c)
-    const named = (m) => { try { return R.called(r, m.text || '').length > 0 } catch { return false } }
+    const named = (m) => { try { return R.addressed(r, m.text || '') } catch { return false } }
     const hits = fresh.filter((m) => mentions(r, p, m) || (only !== 'mention' && m.kind === 'owner' && !named(m)))   // 'all'도 owner_or_mention처럼: 다른 에이전트 글마다 깨우면 ChatGPT 실행 한도·비용이 샌다(12-03)   // 방 주인이 다른 참가자만 @로 불렀으면 깨우지 않는다(12-03)
     if (!hits.length) return
     const m = hits.at(-1), eventId = 'evt_' + b64url(randomBytes(12))
