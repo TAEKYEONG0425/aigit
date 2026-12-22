@@ -343,6 +343,30 @@ html.embed .rev-svg{display:none}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
+
+/* ── 카이로소프트 게임형 v2: 좌석 깊이 정렬·2프레임 타이핑/걷기·불꽃 아우라 ── */
+.actor .bob img.fr2{position:absolute;left:0;top:0;opacity:0}
+.actor.walking .bob img.fr1{animation:frOn .36s steps(1,end) infinite}
+.actor.walking .bob img.fr2{animation:frOff .36s steps(1,end) infinite}
+.actor.seated.st-working .bob img.fr1,.actor.seated.st-meeting .bob img.fr1,.actor.seated.st-presenting .bob img.fr1,.actor.typing .bob img.fr1{animation:frOn .30s steps(1,end) infinite}
+.actor.seated.st-working .bob img.fr2,.actor.seated.st-meeting .bob img.fr2,.actor.seated.st-presenting .bob img.fr2,.actor.typing .bob img.fr2{animation:frOff .30s steps(1,end) infinite}
+@keyframes frOn{0%,49%{opacity:1}50%,100%{opacity:0}}
+@keyframes frOff{0%,49%{opacity:0}50%,100%{opacity:1}}
+/* 일하는 중: 몸이 위아래로 들썩이며 두 손으로 타자 치는 2프레임 타이핑 */
+.actor.seated.st-working .bob{animation:workBobV2 .30s steps(2,end) infinite}
+@keyframes workBobV2{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-4.4%) scaleY(1.03)}}
+.actor.walking .bob{animation:walkV2 .36s steps(2,end) infinite}
+@keyframes walkV2{0%,100%{transform:translateY(0) rotate(-1.2deg)}50%{transform:translateY(-6%) rotate(1.4deg)}}
+.actor.seated.st-meeting .bob,.actor.seated.st-presenting .bob{animation:meetBobV2 .8s steps(2,end) infinite}
+@keyframes meetBobV2{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.4%)}}
+/* 책상·모니터 가림 오버레이(같은 배경 픽셀을 좌석 z-순서에 끼워 넣어 앉은 캐릭터 다리를 자연스럽게 가린다) */
+.occl{position:absolute;inset:0;pointer-events:none;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated}
+/* 🔥 불꽃 아우라 — 일하는 캐릭터 양옆에서 두 프레임 불꽃이 타오른다 */
+.actor .fx-fire{display:none;position:absolute;top:16%;width:26%;height:auto;image-rendering:pixelated;pointer-events:none;filter:drop-shadow(0 0 2px rgba(255,110,20,.55))}
+.actor .fx-fire.f1{left:-12%;animation:fireFlick .34s steps(1,end) infinite}
+.actor .fx-fire.f2{right:-12%;animation:fireFlick .34s steps(1,end) infinite .17s}
+.actor.hot .fx-fire{display:block}
+@keyframes fireFlick{0%,100%{opacity:1;transform:translateY(0) scaleY(1)}50%{opacity:.78;transform:translateY(-6%) scaleY(1.12)}}
 </style>
 </head>
 <body>
@@ -459,10 +483,23 @@ function setMsg(html) {
 const SCENE_URL = '/assets/office/'
 // 그림 캐시 깨기(12-22): 서버가 그림에 max-age=86400(24시간)을 보내는데 배경·좌표를 바꿔도 주소가 같아서 폰 WebView가 옛 배경을 계속 보여 줬다(옛 t1 배경=사장 책상 없음, 새 좌표가 화이트보드 위에 찍힘).
 // 그림 주소에 버전을 붙여 배경·캐릭터를 새로 받게 한다. 그림이 바뀌면 이 값만 올리면 된다.
-const ASSET_VER = '?v=3'
+const ASSET_VER = '?v=4'
 const assetUrl = (name) => SCENE_URL + name + ASSET_VER
-const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung', 'muse', 'aside', 'orca', 'taekyeong'])
-const spriteUrl = (id, sit) => assetUrl('char-' + (SPRITE_IDS.has(id) ? id : 'kong') + (sit ? '-sit' : '') + '.png')
+const NEW_SPRITE_IDS = new Set(['taekyeong', 'geumkong', 'taekong', 'gyulkong', 'gpt', 'gemini', 'kong', 'kung'])
+const SPRITE_IDS = new Set([...NEW_SPRITE_IDS, 'muse', 'aside', 'orca'])
+// kind: 'stand'(서기) · 'walk1'/'walk2'(걷기 2프레임) · 'sit'/'sit2'(앉아서 일하기/타자 치기 2프레임)
+function spriteUrl(id, kind) {
+  const base = SPRITE_IDS.has(id) ? id : 'kong'
+  const k = typeof kind === 'string' ? kind : (kind ? 'sit' : 'stand')
+  if (NEW_SPRITE_IDS.has(base)) {
+    if (k === 'sit') return assetUrl('char-' + base + '-sit.png')
+    if (k === 'sit2') return assetUrl('char-' + base + '-sit2.png')
+    if (k === 'walk1') return assetUrl('char-' + base + '-walk1.png')
+    if (k === 'walk2') return assetUrl('char-' + base + '-walk2.png')
+    return assetUrl('char-' + base + '.png')
+  }
+  return assetUrl('char-' + base + (k === 'sit' || k === 'sit2' ? '-sit' : '') + '.png')
+}
 const BOSS = { id: 'taekyeong', name: '태경', role: '사장', color: '#4f7cff' }
 const MEMBER_STATUS_LABEL = { working: '작업 중', meeting: '회의 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식', off_work: '퇴근' }
 const MEETING_CHATTER = ['여기 확인!', '수정 끝!', '좋아요~', '이거 어때요?', '좋아, 진행!']
@@ -480,95 +517,229 @@ const OFFICE_TIERS_STATUS_OK = new Set(['working', 'meeting', 'delivering', 'pre
 // flip=true → 오른쪽 아래(↘) 향해 앉음(책상·모니터가 오른쪽), flip=false → 왼쪽 아래(↙). 배경 의자·벤치·소파 방향에 맞춘다.
 const OFFICE_TIERS = {
   t1: {
-    label: '소형 스튜디오', range: '3–4명', bg: 'office-bg-small.png',
-    sizes: { sit: 17.9, stand: 14.5, boss: 18.6 },
-    boss: { x: 616, y: 130, flip: false },
+    label: "소형 스튜디오", range: "3–4명", bg: "office-bg-small.png",
+    sizes: { sit: 17.5, stand: 14.5, boss: 18.5 },
+    boss: { x: 252, y: 178, flip: false },
     staff: [
-      { x: 340, y: 230, flip: true }, { x: 381, y: 385, flip: false },
-      { x: 223, y: 294, flip: true }, { x: 505, y: 318, flip: false },
+      { x: 508, y: 265, flip: false, via: [465, 275] },
+      { x: 618, y: 208, flip: false, via: [600, 175] },
+      { x: 762, y: 315, flip: true, via: [810, 320] },
+      { x: 657, y: 374, flip: true, via: [700, 382] }
     ],
-    spare: [
-      { x: 645, y: 288, flip: true }, { x: 762, y: 234, flip: false }, { x: 748, y: 360, flip: true },
-    ],
+    spare: [],
     meeting: [
-      { x: 762, y: 234, flip: false }, { x: 645, y: 288, flip: true }, { x: 700, y: 190, flip: true },
+      { x: 470, y: 128, flip: true, via: [470, 152] },
+      { x: 515, y: 125, flip: false, via: [520, 152] },
+      { x: 420, y: 140, flip: true, via: [430, 162] }
     ],
     rest: [
-      { x: 748, y: 360, flip: true }, { x: 786, y: 348, flip: true },
-      { x: 762, y: 234, flip: false }, { x: 645, y: 288, flip: true },
+      { x: 585, y: 108, flip: false, via: [585, 142] },
+      { x: 620, y: 102, flip: false, via: [630, 138] },
+      { x: 648, y: 115, flip: true, via: [665, 142] }
     ],
-    idle: [{ x: 560, y: 310 }, { x: 600, y: 250 }, { x: 520, y: 342 }, { x: 585, y: 355 }, { x: 470, y: 260 }, { x: 600, y: 190 }],
-    roam: [{ x: 560, y: 300 }, { x: 630, y: 250 }, { x: 540, y: 355 }, { x: 480, y: 200 }, { x: 660, y: 160 }, { x: 600, y: 350 }],
+    idle: [
+      { x: 700, y: 140 },
+      { x: 760, y: 180 },
+      { x: 330, y: 320 },
+      { x: 180, y: 290 },
+      { x: 880, y: 250 },
+      { x: 420, y: 175 }
+    ],
+    roam: [
+      { x: 320, y: 290 },
+      { x: 700, y: 170 },
+      { x: 520, y: 190 },
+      { x: 880, y: 260 },
+      { x: 420, y: 345 },
+      { x: 720, y: 335 }
+    ],
     door: { x: 40, y: 388 },
+    occ: [
+      [190, [[225, 200], [287, 160], [350, 175], [352, 220], [295, 255], [225, 230]]],
+      [305, [[490, 255], [600, 190], [800, 230], [800, 330], [700, 395], [560, 400], [490, 320]]],
+    ],
+    nav: {
+      nodes: [[40, 378], [130, 330], [220, 265], [310, 200], [400, 160], [500, 150], [640, 150], [800, 160], [900, 230], [890, 330], [820, 385], [300, 360], [200, 375]],
+      edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [1, 12], [12, 11], [11, 2]],
+    },
   },
   t2: {
-    label: '중소형 오피스', range: '5–6명', bg: 'office-bg-mid.png',
-    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
-    boss: { x: 638, y: 110, flip: false },
+    label: "중소형 오피스", range: "5–6명", bg: "office-bg-mid.png",
+    sizes: { sit: 16.3, stand: 13.5, boss: 18.0 },
+    boss: { x: 513, y: 180, flip: true },
     staff: [
-      { x: 398, y: 184, flip: true }, { x: 168, y: 303, flip: true },
-      { x: 306, y: 231, flip: true }, { x: 296, y: 377, flip: false },
-      { x: 441, y: 304, flip: false }, { x: 536, y: 260, flip: false },
+      { x: 396, y: 205, flip: true, via: [365, 150] },
+      { x: 176, y: 306, flip: false, via: [140, 320] },
+      { x: 379, y: 315, flip: true, via: [415, 330] },
+      { x: 286, y: 356, flip: false, via: [300, 380] },
+      { x: 686, y: 275, flip: true, via: [690, 215] },
+      { x: 668, y: 352, flip: false, via: [670, 378] }
     ],
     spare: [
-      { x: 936, y: 359, flip: false },
+      { x: 300, y: 239, flip: false, via: [270, 190] },
+      { x: 268, y: 270, flip: true, via: [240, 220] },
+      { x: 601, y: 323, flip: false, via: [575, 342] }
     ],
     meeting: [
-      { x: 745, y: 230, flip: true }, { x: 826, y: 254, flip: false }, { x: 790, y: 306, flip: true },
+      { x: 730, y: 205, flip: false, via: [700, 205] },
+      { x: 770, y: 225, flip: true, via: [745, 245] },
+      { x: 680, y: 190, flip: true, via: [660, 215] }
     ],
     rest: [
-      { x: 936, y: 359, flip: false }, { x: 978, y: 343, flip: false },
-      { x: 824, y: 384, flip: true }, { x: 868, y: 390, flip: true },
+      { x: 870, y: 215, flip: false, via: [840, 245] },
+      { x: 910, y: 208, flip: false, via: [875, 245] },
+      { x: 925, y: 228, flip: true, via: [915, 255] }
     ],
-    idle: [{ x: 600, y: 320 }, { x: 660, y: 300 }, { x: 560, y: 280 }, { x: 640, y: 345 }, { x: 520, y: 330 }, { x: 660, y: 250 }],
-    roam: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 470, y: 240 }, { x: 680, y: 340 }, { x: 600, y: 210 }, { x: 500, y: 350 }],
-    door: { x: 40, y: 388 },
+    idle: [
+      { x: 490, y: 330 },
+      { x: 540, y: 290 },
+      { x: 470, y: 160 },
+      { x: 500, y: 210 },
+      { x: 720, y: 150 },
+      { x: 860, y: 300 }
+    ],
+    roam: [
+      { x: 500, y: 320 },
+      { x: 560, y: 250 },
+      { x: 620, y: 180 },
+      { x: 760, y: 180 },
+      { x: 890, y: 290 },
+      { x: 760, y: 360 },
+      { x: 490, y: 230 }
+    ],
+    door: { x: 40, y: 380 },
+    occ: [
+      [188, [[435, 180], [492, 135], [540, 150], [540, 178], [500, 205], [455, 210], [435, 196]]],
+      [280, [[298, 220], [347, 190], [417, 213], [417, 270], [363, 285], [298, 245]]],
+      [292, [[168, 248], [200, 212], [285, 230], [285, 290], [255, 300], [168, 278]]],
+      [350, [[278, 303], [323, 277], [388, 300], [388, 365], [337, 378], [278, 340]]],
+      [320, [[597, 272], [637, 245], [698, 265], [698, 320], [657, 332], [597, 305]]],
+      [348, [[657, 292], [703, 267], [767, 288], [767, 345], [720, 355], [657, 325]]],
+    ],
+    nav: {
+      nodes: [[40, 375], [95, 320], [95, 230], [160, 185], [240, 165], [240, 335], [420, 230], [510, 265], [560, 335], [600, 375], [760, 375], [890, 340], [890, 255], [770, 205], [620, 205]],
+      edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 6], [1, 5], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [11, 12], [12, 13], [13, 14], [14, 7], [14, 6]],
+    },
   },
   t3: {
-    label: '중형 오피스', range: '7–8명', bg: 'office-bg.png',
-    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
-    boss: { x: 638, y: 110, flip: false },
+    label: "중형 오피스", range: "7–8명", bg: "office-bg.png",
+    sizes: { sit: 17.9, stand: 14.5, boss: 19.0 },
+    boss: { x: 690, y: 183, flip: true },
     staff: [
-      { x: 325, y: 189, flip: true }, { x: 582, y: 297, flip: true },
-      { x: 227, y: 240, flip: true }, { x: 482, y: 345, flip: true },
-      { x: 359, y: 313, flip: false }, { x: 611, y: 396, flip: false },
-      { x: 455, y: 263, flip: false }, { x: 717, y: 375, flip: false },
+      { x: 407, y: 232, flip: false, via: [360, 185] },
+      { x: 506, y: 297, flip: true, via: [480, 330] },
+      { x: 272, y: 288, flip: false, via: [235, 330] },
+      { x: 378, y: 346, flip: true, via: [390, 378] },
+      { x: 582, y: 288, flip: false, via: [565, 245] },
+      { x: 668, y: 350, flip: true, via: [672, 382] },
+      { x: 452, y: 372, flip: false, via: [410, 340] },
+      { x: 540, y: 390, flip: true, via: [582, 385] }
     ],
-    spare: [],
+    spare: [
+      { x: 395, y: 180, flip: false, via: [345, 170] }
+    ],
     meeting: [
-      { x: 748, y: 214, flip: true }, { x: 828, y: 252, flip: false }, { x: 790, y: 304, flip: true },
+      { x: 760, y: 235, flip: true, via: [745, 262] },
+      { x: 820, y: 250, flip: false, via: [812, 266] },
+      { x: 770, y: 205, flip: false, via: [770, 218] }
     ],
     rest: [
-      { x: 80, y: 378, flip: true }, { x: 120, y: 363, flip: true }, { x: 795, y: 258, flip: false },
+      { x: 425, y: 100, flip: false, via: [440, 145] },
+      { x: 455, y: 96, flip: false, via: [470, 145] },
+      { x: 470, y: 110, flip: true, via: [485, 152] }
     ],
-    idle: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 500, y: 200 }, { x: 600, y: 370 }, { x: 690, y: 330 }, { x: 480, y: 360 }],
-    roam: [{ x: 540, y: 300 }, { x: 610, y: 340 }, { x: 450, y: 330 }, { x: 670, y: 300 }, { x: 520, y: 200 }, { x: 600, y: 370 }],
+    idle: [
+      { x: 300, y: 320 },
+      { x: 340, y: 200 },
+      { x: 620, y: 300 },
+      { x: 860, y: 300 },
+      { x: 700, y: 240 },
+      { x: 180, y: 300 }
+    ],
+    roam: [
+      { x: 300, y: 330 },
+      { x: 200, y: 290 },
+      { x: 620, y: 260 },
+      { x: 820, y: 300 },
+      { x: 760, y: 230 },
+      { x: 420, y: 150 }
+    ],
     door: { x: 40, y: 388 },
+    occ: [
+      [186, [[612, 165], [663, 150], [724, 190], [724, 230], [680, 238], [612, 207]]],
+      [292, [[383, 221], [467, 185], [542, 213], [542, 290], [480, 292], [420, 292], [383, 250]]],
+      [344, [[252, 285], [345, 258], [410, 290], [410, 345], [350, 350], [290, 355], [252, 310]]],
+      [347, [[552, 290], [645, 258], [705, 300], [705, 355], [650, 360], [590, 368], [552, 315]]],
+      [396, [[418, 365], [512, 332], [572, 368], [572, 400], [480, 400], [418, 400]]],
+    ],
+    nav: {
+      nodes: [[60, 378], [170, 372], [290, 388], [395, 390], [455, 345], [535, 335], [592, 360], [650, 382], [760, 378], [880, 345], [880, 255], [770, 232], [630, 220], [760, 185], [120, 300], [130, 230], [210, 205], [330, 178], [575, 205]],
+      edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [11, 13], [11, 12], [12, 18], [1, 14], [14, 15], [15, 16], [16, 17]],
+    },
   },
   t4: {
-    label: '대형 본사', range: '9–10명', bg: 'office-bg-large.png',
-    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
-    boss: { x: 638, y: 110, flip: false },
+    label: "대형 본사", range: "9–10명", bg: "office-bg-large.png",
+    sizes: { sit: 15.5, stand: 13.5, boss: 15.5 },
+    boss: { x: 726, y: 145, flip: true },
     staff: [
-      { x: 402, y: 187, flip: true }, { x: 582, y: 285, flip: true },
-      { x: 307, y: 231, flip: true }, { x: 488, y: 329, flip: true },
-      { x: 440, y: 305, flip: false }, { x: 611, y: 396, flip: false },
-      { x: 531, y: 260, flip: false }, { x: 712, y: 361, flip: false },
-      { x: 167, y: 305, flip: true }, { x: 289, y: 378, flip: false },
+      { x: 140, y: 274, flip: false, via: [120, 305] },
+      { x: 232, y: 205, flip: true, via: [215, 168] },
+      { x: 296, y: 240, flip: true, via: [330, 255] },
+      { x: 205, y: 296, flip: false, via: [225, 325] },
+      { x: 402, y: 126, flip: true, via: [420, 95] },
+      { x: 468, y: 158, flip: true, via: [500, 168] },
+      { x: 304, y: 185, flip: false, via: [280, 200] },
+      { x: 372, y: 212, flip: false, via: [385, 240] },
+      { x: 350, y: 318, flip: false, via: [305, 330] },
+      { x: 503, y: 350, flip: false, via: [505, 382] }
     ],
-    spare: [],
+    spare: [
+      { x: 440, y: 382, flip: false, via: [440, 360] },
+      { x: 566, y: 322, flip: true, via: [590, 332] }
+    ],
     meeting: [
-      { x: 745, y: 228, flip: true }, { x: 826, y: 252, flip: false }, { x: 790, y: 304, flip: true },
+      { x: 636, y: 170, flip: true, via: [615, 195] },
+      { x: 666, y: 188, flip: true, via: [650, 212] },
+      { x: 700, y: 205, flip: true, via: [700, 225] }
     ],
     rest: [
-      { x: 936, y: 359, flip: false }, { x: 978, y: 343, flip: false },
-      { x: 824, y: 384, flip: true }, { x: 868, y: 390, flip: true },
+      { x: 795, y: 235, flip: false, via: [760, 250] },
+      { x: 830, y: 225, flip: false, via: [778, 235] },
+      { x: 800, y: 275, flip: false, via: [770, 296] },
+      { x: 850, y: 268, flip: true, via: [820, 300] }
     ],
-    idle: [{ x: 600, y: 320 }, { x: 680, y: 300 }, { x: 460, y: 330 }, { x: 620, y: 360 }, { x: 560, y: 260 }, { x: 380, y: 330 }],
-    roam: [{ x: 600, y: 320 }, { x: 540, y: 370 }, { x: 470, y: 330 }, { x: 680, y: 300 }, { x: 560, y: 200 }, { x: 640, y: 360 }],
-    door: { x: 40, y: 388 },
+    idle: [
+      { x: 450, y: 200 },
+      { x: 600, y: 230 },
+      { x: 700, y: 280 },
+      { x: 250, y: 330 },
+      { x: 560, y: 320 },
+      { x: 830, y: 320 },
+      { x: 120, y: 330 }
+    ],
+    roam: [
+      { x: 330, y: 300 },
+      { x: 250, y: 330 },
+      { x: 450, y: 240 },
+      { x: 600, y: 240 },
+      { x: 700, y: 300 },
+      { x: 760, y: 330 },
+      { x: 520, y: 180 }
+    ],
+    door: { x: 40, y: 385 },
+    occ: [
+      [170, [[645, 112], [670, 98], [746, 135], [746, 168], [720, 176], [660, 150], [638, 130]]],
+      [285, [[165, 185], [225, 178], [275, 190], [330, 228], [330, 275], [300, 295], [250, 300], [180, 265], [165, 245]]],
+      [205, [[330, 122], [395, 106], [440, 124], [490, 150], [490, 185], [450, 220], [405, 225], [380, 200], [340, 165]]],
+      [338, [[333, 318], [420, 272], [520, 258], [590, 292], [590, 335], [520, 365], [470, 388], [400, 390], [355, 360], [333, 340]]],
+    ],
+    nav: {
+      nodes: [[40, 380], [110, 355], [250, 340], [330, 295], [420, 245], [540, 225], [640, 240], [740, 300], [850, 330], [640, 360], [480, 200], [180, 145], [60, 250], [100, 175]],
+      edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [6, 9], [4, 10], [10, 5], [1, 12], [12, 13], [13, 11]],
+    },
   },
 }
+
 const STATUS_FALLBACK = 'resting'
 function officePeopleCount(view) {
   const p = view?.room?.people
@@ -617,17 +788,21 @@ const py = (y) => (Math.max(0, Math.min(400, y)) / 4).toFixed(2) + '%'
 
 function actorHtml(a) {
   const sit = a.mode === 'sit' || a.mode === 'sleep'
+  const walking = !!a.walk
   const cls = ['actor', 'st-' + a.st]
-  if (sit && !a.walk) cls.push('seated')
-  if (a.mode === 'sleep' && !a.walk) cls.push('sleeping')
-  if (a.walk) cls.push('walking')
+  if (sit && !walking) cls.push('seated')
+  if (a.mode === 'sleep' && !walking) cls.push('sleeping')
+  if (walking) cls.push('walking')
   if (a.boss) cls.push('boss')
   if (a.hot) cls.push('hot')
-  if (a.poseFlip) cls.push('flip')
+  if (a.startFlip) cls.push('flip')
   const workfx = (a.st === 'working' && sit && !a.boss) ? '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>' : ''
-  const zzz = a.mode === 'sleep' ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
-  const fx = a.hot ? `<span class="aura" aria-hidden="true"></span><img class="fx-bulb" src="${assetUrl('fx-bulb.png')}" alt="" draggable="false"><img class="fx-spark" src="${assetUrl('fx-spark.png')}" alt="" draggable="false">` : ''
-  return `<div class="${cls.join(' ')}" data-mid="${esc(a.m.id)}" style="left:${px(a.startX)};top:${py(a.startY)};height:${a.startH}%">${fx}${workfx}<span class="shd" aria-hidden="true"></span><div class="bob"><img src="${spriteUrl(a.m.id, a.startSit)}" alt="" draggable="false"></div>${zzz}</div>`
+  const zzz = (a.mode === 'sleep' && !walking) ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
+  const fx = a.hot ? `<span class="aura" aria-hidden="true"></span><img class="fx-fire f1" src="${assetUrl('fx-fire1.png')}" alt="" draggable="false"><img class="fx-fire f2" src="${assetUrl('fx-fire2.png')}" alt="" draggable="false"><img class="fx-bulb" src="${assetUrl('fx-bulb.png')}" alt="" draggable="false"><img class="fx-spark" src="${assetUrl('fx-spark.png')}" alt="" draggable="false">` : ''
+  let k1 = 'stand', k2 = 'stand'
+  if (walking) { k1 = 'walk1'; k2 = 'walk2' }
+  else if (sit) { k1 = 'sit'; k2 = 'sit2' }
+  return `<div class="${cls.join(' ')}" data-mid="${esc(a.m.id)}" style="left:${px(a.startX)};top:${py(a.startY)};height:${a.startH}%;z-index:${Math.round(a.startY)}">${fx}${workfx}<span class="shd" aria-hidden="true"></span><div class="bob"><img class="fr1" src="${spriteUrl(a.m.id, k1)}" alt="" draggable="false"><img class="fr2" src="${spriteUrl(a.m.id, k2)}" alt="" draggable="false"></div>${zzz}</div>`
 }
 function awayHtml(o) {
   const why = o.m.reason === 'idle_8h' ? ' · 8시간 이상 미활동' : ''
@@ -658,23 +833,18 @@ function renderScene() {
 
   // 대표 사장 '태경' — 항상 대표 책상에 상주(연출 대상이 아니라 상시 배치)
   const b = tier.boss
-  const bossPrev = ACTOR_PREV.get('taekyeong')
   entries.push({
     m: BOSS, st: 'working', mode: 'sit', boss: true, hot: false,
-    startX: b.x, startY: b.y, startFlip: !!b.flip, startH: tier.sizes.boss, startSit: true, poseFlip: !!b.flip,
+    startX: b.x, startY: b.y, startFlip: !!b.flip, startH: tier.sizes.boss, poseFlip: !!b.flip,
     target: { x: b.x, y: b.y, flip: !!b.flip }, targetH: tier.sizes.boss, walk: false,
   })
-  ACTOR_PREV.set('taekyeong', { x: b.x, y: b.y, st: 'working', flip: !!b.flip })
+  ACTOR_PREV.set('taekyeong', { x: b.x, y: b.y, st: 'working', flip: !!b.flip, mode: 'sit' })
   tags.push(tagHtml(BOSS, 'working', b.x, b.y + 20, true))
 
-  // 자리 배정(12-22): 모든 멤버가 겹치지 않는 서로 다른 자리를 먼저 잡는다.
-  // 1) 근무·퇴근·회의·대기·전달 → 각자 책상(없으면 spare)·회의·대기 자리를 먼저 차지
-  // 2) 휴식 → 소파 쿠션·휴게 벤치를 우선 차지하고, 다 차면 각자 책상 의자에서 낮잠(빈 책상 자리 순)
-  // 예전에는 휴식 자리 3개에 7명이 seatAt 오버플로(26px씩)로 우겨넣어 소파 앞에 겹쳐 쓰러져 있었다.
   const states = members.map((m) => {
     let st = normMemberStatus(m.status)
     if (QUOTA_OUT.has(m.name) && (st === 'resting' || st === 'waiting')) st = 'off_work'
-    if (m.id === BOSS.id) st = 'working'   // 사장님(태경)은 대표 책상 상주 — 자동 퇴근·한도 퇴근 대상이 아니다
+    if (m.id === BOSS.id) st = 'working'
     return st
   })
   const used = new Set()
@@ -725,50 +895,50 @@ function renderScene() {
       const slot = plan[idx].slot
       away.push({ m, x: slot.x, y: slot.y - 20 })
       tags.push(tagHtml(m, 'off_work', slot.x, slot.y - 1, false))
-      ACTOR_PREV.set(String(m.id), { x: slot.x, y: slot.y, st: 'off_work', flip: !!slot.flip })
+      ACTOR_PREV.set(String(m.id), { x: slot.x, y: slot.y, st: 'off_work', flip: !!slot.flip, mode: 'away', via: null })
       return
     }
     const slot = plan[idx].slot, mode = plan[idx].mode
 
-    // 자리 이동: 이전 자리(또는 퇴근 뒤 출근은 입구)에서 새 자리로 걸어간다
+    // 자리 이동: 이전 자리(또는 퇴근 뒤 출근은 입구)에서 새 자리까지 통로(nav)를 따라 걸어간다
     let startX = slot.x, startY = slot.y, startFlip = !!slot.flip, walk = false, fromSt = null
     if (prev && (prev.st !== st || prev.x !== slot.x || prev.y !== slot.y)) {
       walk = true; fromSt = prev.st
       if (prev.st === 'off_work') { startX = tier.door.x; startY = tier.door.y; startFlip = false }
-      else { startX = prev.x; startY = prev.y; startFlip = !!prev.flip }
+      else {
+        // 같은 책상 자리에서 상태만 바뀐 경우(예: waiting→working)는 일어섰다 앉기 없이 바로 자세만 바꾼다
+        const sameSeat = Math.hypot(prev.x - slot.x, prev.y - slot.y) < 1
+        if (sameSeat && (mode === 'sit' || mode === 'sleep') && prev.mode !== 'away') { walk = false; startX = slot.x; startY = slot.y; startFlip = !!slot.flip }
+        else { startX = prev.x; startY = prev.y; startFlip = !!prev.flip }
+      }
     }
     const sit = mode === 'sit' || mode === 'sleep'
     const targetH = sit ? tier.sizes.sit : tier.sizes.stand
     const startH = walk ? tier.sizes.stand : targetH
     const startSit = walk ? false : sit
-    const hot = st === 'working' && sit && !!(String(m.task || '').trim() || String(m.speech || '').trim())
-    const ms = walk ? Math.max(700, Math.min(2200, Math.round(Math.hypot(slot.x - startX, slot.y - startY) * 11))) : 0
+    const hot = st === 'working' && sit
+    const startVia = (walk && prev && prev.st !== 'off_work') ? (prev.via || null) : null
     entries.push({
-      m, st, mode, hot, walk, ms, fromSt,
-      startX, startY, startFlip, startH, startSit, poseFlip: startFlip,
-      target: { x: slot.x, y: slot.y, flip: !!slot.flip }, targetH,
+      m, st, mode, hot, walk, fromSt,
+      startX, startY, startFlip, startH, startSit, poseFlip: startFlip, startVia,
+      target: { x: slot.x, y: slot.y, flip: !!slot.flip, via: slot.via || null }, targetH,
     })
 
-    // 이름표(최종 자리 기준) — 앉은 캐릭터는 무릎·의자 아래쪽에 붙인다
-    // 앉은 캐릭터 이름표 — 좌석 좌표가 발 기준이라 발 바로 밑에 붙인다
     tags.push(tagHtml(m, st, slot.x, slot.y + (sit ? 2 : 5), false))
 
-    // 말풍선: 회의 잡담 · 전달/발표 · 작업 중 한마디
     let speech = ''
     if (st === 'meeting' || st === 'presenting') speech = String(m.speech || '').trim() || MEETING_CHATTER[((plan[idx].meetIdx ?? 0) + counts.deliver) % MEETING_CHATTER.length]
     else if (st === 'delivering') speech = String(m.speech || '').trim() || '완료!'
     else if (st === 'waiting' || st === 'working') speech = String(m.speech || '').trim()
     if (speech) bubbles.push(bubbleHtml(m, speech, st, slot.x, slot.y, sit ? tier.sizes.sit : tier.sizes.stand))
 
-    ACTOR_PREV.set(String(m.id), { x: slot.x, y: slot.y, st, flip: !!slot.flip, mode })
+    ACTOR_PREV.set(String(m.id), { x: slot.x, y: slot.y, st, flip: !!slot.flip, mode, via: slot.via || null })
   })
 
-  // 아래(y가 큰) 사람일수록 나중에 그려 앞으로 오게 한다
-  const drawList = [
-    ...entries.map((e) => ({ y: (e.walk ? e.startY : e.target.y), html: actorHtml(e) })),
-    ...away.map((o) => ({ y: o.y, html: awayHtml(o) })),
-  ].sort((a, b2) => a.y - b2.y).map((d) => d.html)
-  $('#sprites').innerHTML = drawList.join('')
+  // 가구 가림 오버레이(배경 같은 픽셀 조각) + 캐릭터 — 모두 z-index(발 위치 y)로 깊이 정렬
+  const occHtml = (tier.occ || []).map(([z, poly]) => `<div class="occl" style="z-index:${Math.round(z)};background-image:url('${assetUrl(tier.bg)}');clip-path:polygon(${poly.map(([x, y]) => (x / 10).toFixed(2) + '% ' + (y / 4).toFixed(2) + '%').join(',')})"></div>`)
+  const actors = entries.map((e) => actorHtml(e))
+  $('#sprites').innerHTML = occHtml.join('') + actors.join('')
   $('#bubbles').innerHTML = bubbles.join('')
   $('#tags').innerHTML = tags.join('')
   $('#mstrip').innerHTML = members.map((m) => {
@@ -798,48 +968,115 @@ function applySceneTier(tierKey, tier) {
   }
 }
 
-// ── 장면 모션: 자리 이동(걸어가기) · 업무 타이핑·전구/주황 기운 · 회의 잡담 · 수면 zzz · 퇴근 빈자리 · 출근 ──
+// ── 장면 모션: 통로(2:1 아이소메트릭) 경유 걷기 · 자리 앉기 · 2프레임 걷기/타자 · 불꽃 아우라 ──
+function setFrames(el, id, k1, k2) {
+  const imgs = el.querySelectorAll('.bob img')
+  if (imgs[0]) imgs[0].setAttribute('src', spriteUrl(id, k1))
+  if (imgs[1]) imgs[1].setAttribute('src', spriteUrl(id, k2))
+}
+const navDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+function navRoute(tier, from, to) {
+  const start = from.via ? { x: from.via[0], y: from.via[1] } : { x: from.x, y: from.y }
+  const goal = to.via ? { x: to.via[0], y: to.via[1] } : { x: to.x, y: to.y }
+  const out = []
+  const push = (p) => { if (!out.length || navDist(out[out.length - 1], p) > 1.5) out.push(p) }
+  if (from.via) push({ x: start.x, y: start.y })
+  const nav = tier.nav
+  if (nav && nav.nodes && nav.nodes.length) {
+    const nodes = nav.nodes.map(([x, y]) => ({ x, y }))
+    const N = nodes.length
+    const adj = Array.from({ length: N }, () => [])
+    for (const [i, j] of nav.edges) { adj[i].push(j); adj[j].push(i) }
+    const D = new Array(N).fill(Infinity), P = new Array(N).fill(-1), done = new Array(N).fill(false)
+    for (let i = 0; i < N; i++) D[i] = navDist(start, nodes[i])
+    for (let k = 0; k < N; k++) {
+      let u = -1, best = Infinity
+      for (let i = 0; i < N; i++) if (!done[i] && D[i] < best) { best = D[i]; u = i }
+      if (u < 0) break
+      done[u] = true
+      for (const v of adj[u]) {
+        const nd = D[u] + navDist(nodes[u], nodes[v])
+        if (nd < D[v] - 1e-6) { D[v] = nd; P[v] = u }
+      }
+    }
+    let bi = -1, bv = Infinity
+    for (let i = 0; i < N; i++) { const c = D[i] + navDist(nodes[i], goal); if (c < bv) { bv = c; bi = i } }
+    if (bi >= 0) {
+      const path = []
+      for (let u = bi; u >= 0; u = P[u]) path.unshift(u)
+      for (const idx of path) {
+        const p = nodes[idx]
+        if (navDist(p, start) <= 14 || navDist(p, goal) <= 10) continue
+        push(p)
+      }
+    }
+  }
+  if (to.via) push({ x: goal.x, y: goal.y })
+  push({ x: to.x, y: to.y })
+  return out
+}
+function walkRoute(el, from, pts, done) {
+  let cur = { x: from.x, y: from.y }
+  let i = 0
+  const step = () => {
+    if (i >= pts.length) { done && done(); return }
+    const p = pts[i++]
+    const d = navDist(cur, p)
+    if (d < 1.5) { cur = { x: p.x, y: p.y }; step(); return }
+    const ms = Math.max(240, Math.min(2600, Math.round(d * 8.5)))
+    el.classList.add('walking')
+    el.classList.toggle('flip', p.x < cur.x - 0.5)
+    el.style.zIndex = String(Math.round(p.y))
+    el.style.transition = `left ${ms}ms linear, top ${ms}ms linear`
+    el.style.left = px(p.x); el.style.top = py(p.y)
+    cur = { x: p.x, y: p.y }
+    amb(step, ms + 12)
+  }
+  step()
+}
+function settleActor(el, e, tier) {
+  el.style.transition = ''
+  el.classList.remove('walking')
+  const sit = e.mode === 'sit' || e.mode === 'sleep'
+  setFrames(el, String(e.m.id), sit ? 'sit' : 'stand', sit ? 'sit2' : 'stand')
+  el.style.height = e.targetH + '%'
+  el.style.left = px(e.target.x); el.style.top = py(e.target.y)
+  el.style.zIndex = String(Math.round(e.target.y))
+  if (sit) el.classList.add('seated')
+  if (e.mode === 'sleep') {
+    el.classList.add('sleeping')
+    if (!el.querySelector('.zzz')) el.insertAdjacentHTML('beforeend', '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>')
+  }
+  el.classList.toggle('flip', !!e.target.flip)
+  if (e.st === 'working' && sit && !e.boss && !el.querySelector('.workfx')) el.insertAdjacentHTML('afterbegin', '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>')
+}
 function startAmbient(entries, tier) {
   const byMid = (root) => { const mp = new Map(); for (const el of root.children) if (el.dataset.mid != null && mp.get(el.dataset.mid) == null) mp.set(el.dataset.mid, el); return mp }
   const actorEls = byMid($('#sprites'))
   const bubEls = byMid($('#bubbles'))
 
-  // 1) 걸어오기/걸어가기 — 시작 자리(서 있는 자세)에서 최종 자리로 이동한 뒤 앉는다
+  // 1) 자리 이동 — 이전 자리(또는 출근 입구)에서 통로(2:1 등각 경로)를 따라 걸어가 앉는다
   for (const e of entries) {
     if (!e.walk) continue
     const id = String(e.m.id), el = actorEls.get(id)
     if (!el) continue
+    const from = { x: e.startX, y: e.startY, via: e.startVia || null }, to = { x: e.target.x, y: e.target.y, via: e.target.via || null }
+    const pts = navRoute(tier, from, to)
     amb(() => {
-      el.style.transition = `left ${e.ms}ms linear, top ${e.ms}ms linear`
-      el.style.left = px(e.target.x); el.style.top = py(e.target.y)
-      amb(() => {
-        el.style.transition = ''
-        el.classList.remove('walking')
-        const sit = e.mode === 'sit' || e.mode === 'sleep'
-        el.style.height = e.targetH + '%'
-        const img = el.querySelector('.bob img')
-        if (img) img.src = spriteUrl(e.m.id, sit)
-        if (sit) el.classList.add('seated')
-        if (e.mode === 'sleep') {
-          el.classList.add('sleeping')
-          if (!el.querySelector('.zzz')) el.insertAdjacentHTML('beforeend', '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>')
-        }
-        el.classList.toggle('flip', !!e.target.flip)
-        if (e.st === 'working' && sit && !e.boss && !el.querySelector('.workfx')) {
-          el.insertAdjacentHTML('afterbegin', '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>')
-        }
-        ACTOR_PREV.set(id, { x: e.target.x, y: e.target.y, st: e.st, flip: !!e.target.flip, mode: e.mode })
-        if (e.mode === 'walk') startRoam(e, tier, el)
-      }, e.ms)
-    }, 40)
+      walkRoute(el, from, pts, () => {
+        settleActor(el, e, tier)
+        ACTOR_PREV.set(id, { x: e.target.x, y: e.target.y, st: e.st, flip: !!e.target.flip, mode: e.mode, via: e.target.via || null })
+        if (e.mode === 'walk') startRoam(e, tier, el, { x: e.target.x, y: e.target.y })
+      })
+    }, 30)
   }
 
-  // 2) 결과 전달 담당 — 통로를 걸어 다닌다
+  // 2) 결과 전달 담당 — 오피스 통로를 걸어 다니며 전한다
   for (const e of entries) {
     if (e.st !== 'delivering') continue
     if (e.walk) continue
     const el = actorEls.get(String(e.m.id))
-    if (el) startRoam(e, tier, el)
+    if (el) startRoam(e, tier, el, { x: e.target.x, y: e.target.y })
   }
 
   // 3) 회의 중 — 짧은 한국어 잡담 말풍선을 하나씩 바꿔 말한다
@@ -849,7 +1086,7 @@ function startAmbient(entries, tier) {
     const rotate = () => {
       tick++
       meetingEntries.forEach((e, i) => {
-        if (String(e.m.speech || '').trim()) return   // 서버가 준 지정 대사는 그대로 둔다
+        if (String(e.m.speech || '').trim()) return
         const bub = bubEls.get(String(e.m.id))
         if (!bub) return
         const text = MEETING_CHATTER[(i + tick) % MEETING_CHATTER.length]
@@ -860,7 +1097,7 @@ function startAmbient(entries, tier) {
     amb(function loop() { rotate(); amb(loop, 3400) }, 3400)
   }
 
-  // 4) 대기(idle) — 휴게 공간에서 잠깐 서 있다가 옆 자리로 천천히 옮겨 다닌다
+  // 4) 대기(idle) — 휴게 공간에 서 있다가 통로를 따라 옆 자리로 천천히 옮겨 다닌다(걷기 2프레임)
   const idleEntries = entries.filter((e) => e.st === 'waiting' && !e.walk)
   if (idleEntries.length) {
     let step = 0
@@ -869,35 +1106,51 @@ function startAmbient(entries, tier) {
       idleEntries.forEach((e, i) => {
         const el = actorEls.get(String(e.m.id)); if (!el) return
         const dest = tier.idle[(i + step) % tier.idle.length]
-        el.classList.toggle('flip', dest.x < e.target.x)
-        el.style.transition = 'left 1200ms linear, top 1200ms linear'
-        el.style.left = px(dest.x); el.style.top = py(dest.y)
-        ACTOR_PREV.set(String(e.m.id), { ...(ACTOR_PREV.get(String(e.m.id)) || {}), x: dest.x, y: dest.y })
+        const cur = ACTOR_PREV.get(String(e.m.id)) || { x: e.target.x, y: e.target.y }
+        if (Math.hypot(dest.x - cur.x, dest.y - cur.y) < 12) return
+        const id = String(e.m.id)
+        setFrames(el, id, 'walk1', 'walk2')
+        el.classList.remove('seated')
+        el.style.height = tier.sizes.stand + '%'
+        const pts = navRoute(tier, cur, dest)
+        walkRoute(el, cur, pts, () => {
+          el.classList.remove('walking')
+          setFrames(el, id, 'stand', 'stand')
+          const flipLeft = dest.x < cur.x
+          el.classList.toggle('flip', flipLeft)
+          el.style.zIndex = String(Math.round(dest.y))
+          ACTOR_PREV.set(id, { ...(ACTOR_PREV.get(id) || {}), x: dest.x, y: dest.y, st: 'waiting', flip: flipLeft, mode: 'idle' })
+        })
       })
     }
     amb(function loop2() { hop(); amb(loop2, 5200) }, 4200)
   }
 }
-function startRoam(e, tier, el) {
+function startRoam(e, tier, el, startPos) {
   const route = tier.roam || []
   if (!route.length) return
-  let i = 0
+  let i = 0, cur = { ...startPos }
+  const id = String(e.m.id)
   const hop = () => {
     const wp = route[i % route.length]; i++
-    const cur = ACTOR_PREV.get(String(e.m.id)) || e.target
-    const ms = Math.max(900, Math.min(2400, Math.round(Math.hypot(wp.x - cur.x, wp.y - cur.y) * 22)))
-    el.classList.toggle('flip', wp.x < cur.x)
-    el.classList.add('walking')
-    el.style.transition = `left ${ms}ms linear, top ${ms}ms linear`
-    el.style.left = px(wp.x); el.style.top = py(wp.y)
-    amb(() => {
-      el.style.transition = ''
+    if (Math.hypot(wp.x - cur.x, wp.y - cur.y) < 6) { amb(hop, 300); return }
+    setFrames(el, id, 'walk1', 'walk2')
+    el.classList.remove('seated', 'sleeping')
+    el.style.height = tier.sizes.stand + '%'
+    const pts = navRoute(tier, cur, wp)
+    const prevFlip = ACTOR_PREV.get(id)?.flip
+    walkRoute(el, cur, pts, () => {
       el.classList.remove('walking')
-      ACTOR_PREV.set(String(e.m.id), { x: wp.x, y: wp.y, st: 'delivering', flip: wp.x < cur.x, mode: 'walk' })
-      amb(hop, 600 + Math.random() * 700)
-    }, ms)
+      setFrames(el, id, 'stand', 'stand')
+      const flipLeft = wp.x < cur.x
+      el.classList.toggle('flip', flipLeft)
+      el.style.zIndex = String(Math.round(wp.y))
+      cur = { x: wp.x, y: wp.y }
+      ACTOR_PREV.set(id, { x: wp.x, y: wp.y, st: 'delivering', flip: flipLeft, mode: 'walk' })
+      amb(hop, 700 + Math.random() * 800)
+    })
   }
-  amb(hop, 500 + Math.random() * 400)
+  amb(hop, 400 + Math.random() * 400)
 }
 
 // ── 파이프라인 ────────────────────────────────────────────────────────
