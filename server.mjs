@@ -222,6 +222,26 @@ const keepSrc = (r, src) => { if (!Array.isArray(src)) return; const m = r.messa
 const ORDER = path.join(HOME, 'order.json')
 const readOrder = () => { try { return JSON.parse(fs.readFileSync(ORDER, 'utf8')).ids || [] } catch { return [] } }
 const writeOrder = (ids) => { fs.writeFileSync(ORDER + '.tmp', JSON.stringify({ ids }), { mode: 0o600 }); fs.renameSync(ORDER + '.tmp', ORDER) }
+// 방 삭제(12-22): DELETE /api/rooms/:id 와 옛 POST /api/rooms/:id/delete 가 함께 쓴다. 방 주인만(부르는 쪽에서 검사).
+// ids는 rooms Map 의 방 id로만 찾고 파일 경로에 쓰지 않는다(경로 탈출 방지). 지우기 전 방 JSON 전문을 HOME/backups/rooms-deleted/에 0600으로 남겨 실수로 지운 방을 되돌릴 수 있게 한다.
+const ROOM_ID_RE = /^[0-9a-f]{4,32}$/
+function deleteRoom(id) {
+  const key = String(id || '')
+  if (!ROOM_ID_RE.test(key)) throw bad('방 id 형식이 올바르지 않습니다', 400)
+  const r = rooms.get(key); if (!r) throw bad('없는 방', 404)
+  if (r.status !== 'done') { R.finish(r, '주최자가 방을 지웠습니다.'); bump(r) }   // 진행 중이면 먼저 끝내 참가자를 돌려보낸다
+  let backup = null
+  try {
+    const dir = path.join(HOME, 'backups', 'rooms-deleted'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const name = `${r.id}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+    const file = path.join(dir, name); const tmp = file + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify(r), { mode: 0o600 }); fs.renameSync(tmp, file)
+    backup = path.join('backups', 'rooms-deleted', name)
+  } catch (e) { console.error('방 삭제 백업 못 함', e.message) }
+  rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; AIO.removeState(HOME, r.id); partQuotaWrite(); office?.nudge()
+  const ord = readOrder(); if (ord.includes(r.id)) writeOrder(ord.filter((x) => x !== r.id))   // 방 목록 순서에서도 뺀다(다른 방 순서는 그대로)
+  return { ok: true, id: r.id, backup }
+}
 const desks = new Set(); let deskSeen = 0
 // 피클(2026-12-01): 세션이 아닌 프로그램 참가자. 초대는 크루 세션이 아니라 피클 다리(pickle-bridge.mjs)가 /api/pickle 로 받아 간다
 const PICKLE = 'pickle'; let pickleSeen = new Map()   // 피클 ID → 다리가 마지막으로 자리를 물어 간 때(12-09: 피클마다 따로)
@@ -480,8 +500,8 @@ http.createServer(async (q, s) => {
       }
       throw bad('로그인이 필요합니다', 401)
     }
-    // 세션 쿠키로 인증한 POST는 같은 사이트에서 온 것만 받는다(쿠키 로그인에 붙는 CSRF 방어). SameSite=Lax와 겹으로 막는다
-    if (SESS && q.method === 'POST' && q.headers.origin && q.headers.origin !== 'null') {
+    // 세션 쿠키로 인증한 POST·DELETE는 같은 사이트에서 온 것만 받는다(쿠키 로그인에 붙는 CSRF 방어). SameSite=Lax와 겹으로 막는다
+    if (SESS && (q.method === 'POST' || q.method === 'DELETE') && q.headers.origin && q.headers.origin !== 'null') {
       let oh = ''; try { oh = new URL(String(q.headers.origin)).host } catch {}
       if (oh !== host && oh !== fhost) throw bad('다른 사이트에서 온 요청은 받지 않습니다', 403)
     }
@@ -816,6 +836,12 @@ http.createServer(async (q, s) => {
       const ids = (Array.isArray(body.ids) ? body.ids : []).filter((x) => typeof x === 'string' && rooms.has(x)).slice(0, 500)
       writeOrder(ids); return send({ ok: true }) }
     if (seg[1] !== 'rooms') throw bad('권한 없음', 403)
+    // ── 방 삭제(12-22): DELETE /api/rooms/:id — 방 주인만. 없으면 404, 방 주인이 아니면 403, 열쇠·세션이 없으면 401
+    if (q.method === 'DELETE') {
+      if (seg.length !== 3) throw bad('없는 주소', 404)
+      if (!isOwner) throw bad(tok || SESS ? '권한 없음' : '로그인이 필요합니다', tok || SESS ? 403 : 401)
+      return send(deleteRoom(seg[2]))
+    }
     if (seg.length === 2) {
       if (!isOwner && !isPlugin) throw bad('권한 없음', 403)
       if (isPlugin && q.method !== 'GET' && body.kind !== 'chat') throw bad('권한 없음', 403)
@@ -1026,11 +1052,7 @@ http.createServer(async (q, s) => {
       R.chatLeave(r, x, '내보냄'); partQuotaWrite(); save(r); bump(r); pushOrca(r); return send({ ok: true }) }   // 내보낸 참가자의 한도는 파일에서도 지운다
     if (q.method === 'POST' && isOwner && act === 'pin') { r.pin = !!body.on; save(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'archive') { r.archived = !!body.on; save(r); partQuotaWrite(); return send({ ok: true }) }   // 보관한 방의 참가자 한도는 초대 목록·파일에서 뺀다
-    if (q.method === 'POST' && isOwner && act === 'delete') { // 화면에서 한 번 더 묻고 부른다. 진행 중이면 먼저 끝내 참가자를 돌려보낸다
-      if (r.status !== 'done') { R.finish(r, '주최자가 방을 지웠습니다.'); bump(r) }
-      rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; AIO.removeState(HOME, r.id); partQuotaWrite(); office?.nudge()
-      return send({ ok: true })
-    }
+    if (q.method === 'POST' && isOwner && act === 'delete') return send(deleteRoom(r.id))   // 옛 화면·플러그인 호환. 새 DELETE /api/rooms/:id 와 같은 함수
     if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if (R.isChat(r)) {
         let text = body.text || '', ctx = null
         if (body.press && Number.isInteger(body.press.n) && Number.isInteger(body.press.i)) {   // 단추를 눌러 보냄: 그 글의 단추 말을 그대로, 피클 글이면 피클 앱과 같은 context를 붙임
