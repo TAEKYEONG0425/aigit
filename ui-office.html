@@ -133,7 +133,7 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 @keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(2%)}}
 @keyframes sipBob{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-2.5%) rotate(-2.5deg)}}
 @keyframes cupSip{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-12%) scale(1.1)}}
-.actor .zzz{position:absolute;right:-8%;top:-16%;display:flex;align-items:flex-end;gap:1px;color:#fff8e2;font-weight:900;line-height:1;pointer-events:none;text-shadow:1px 0 0 #3b2614,-1px 0 0 #3b2614,0 1px 0 #3b2614,0 -1px 0 #3b2614,1px 1px 0 #3b2614,-1px 1px 0 #3b2614,1px -1px 0 #3b2614,-1px -1px 0 #3b2614}
+.actor .zzz{position:absolute;right:-6%;top:-24%;display:flex;align-items:flex-end;gap:1px;color:#fff8e2;font-weight:900;line-height:1;pointer-events:none;text-shadow:1px 0 0 #3b2614,-1px 0 0 #3b2614,0 1px 0 #3b2614,0 -1px 0 #3b2614,1px 1px 0 #3b2614,-1px 1px 0 #3b2614,1px -1px 0 #3b2614,-1px -1px 0 #3b2614}
 .actor .zzz i{font-style:normal;font-size:8px;opacity:.45;animation:zzzFloat 2.4s steps(3,end) infinite}
 .actor .zzz i:nth-child(2){font-size:10px;animation-delay:.35s}
 .actor .zzz i:nth-child(3){font-size:13px;animation-delay:.7s}
@@ -388,7 +388,7 @@ html.embed .rev-svg{display:none}
       <section class="office-card" aria-label="AI 오피스 장면">
         <div class="scene" id="scene">
           <div class="scene-stage" id="sceneStage">
-            <img class="scene-bg" id="sceneBg" src="/assets/office/office-bg.png" alt="" draggable="false">
+            <img class="scene-bg" id="sceneBg" src="/assets/office/office-bg.png?v=2" alt="" draggable="false">
             <div class="sprites" id="sprites"></div>
             <div class="bubbles" id="bubbles"></div>
             <div class="tags" id="tags"></div>
@@ -457,93 +457,114 @@ function setMsg(html) {
 // 회사원(대표 사장 태경은 별도) 인원에 따라 방 크기 4단계:
 // t1 3~4명 소형 스튜디오 · t2 5~6명 중소형 오피스 · t3 7~8명 중형 오피스 · t4 9~10명 이상 대형 본사
 const SCENE_URL = '/assets/office/'
+// 그림 캐시 깨기(12-22): 서버가 그림에 max-age=86400(24시간)을 보내는데 배경·좌표를 바꿔도 주소가 같아서 폰 WebView가 옛 배경을 계속 보여 줬다(옛 t1 배경=사장 책상 없음, 새 좌표가 화이트보드 위에 찍힘).
+// 그림 주소에 버전을 붙여 배경·캐릭터를 새로 받게 한다. 그림이 바뀌면 이 값만 올리면 된다.
+const ASSET_VER = '?v=3'
+const assetUrl = (name) => SCENE_URL + name + ASSET_VER
 const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung', 'muse', 'aside', 'orca', 'taekyeong'])
-const spriteUrl = (id, sit) => SCENE_URL + 'char-' + (SPRITE_IDS.has(id) ? id : 'kong') + (sit ? '-sit' : '') + '.png'
+const spriteUrl = (id, sit) => assetUrl('char-' + (SPRITE_IDS.has(id) ? id : 'kong') + (sit ? '-sit' : '') + '.png')
 const BOSS = { id: 'taekyeong', name: '태경', role: '사장', color: '#4f7cff' }
 const MEMBER_STATUS_LABEL = { working: '작업 중', meeting: '회의 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식', off_work: '퇴근' }
 const MEETING_CHATTER = ['여기 확인!', '수정 끝!', '좋아요~', '이거 어때요?', '좋아, 진행!']
 const STATUS_ALIAS = { offline: 'off_work', away: 'off_work', offwork: 'off_work', 'off-work': 'off_work', out: 'off_work', '퇴근': 'off_work', '회의': 'meeting', '회의 중': 'meeting', idle: 'resting', sleep: 'resting', rest: 'resting', '휴식': 'resting' }
 const normMemberStatus = (s) => { const k = String(s || '').trim(); return STATUS_ALIAS[k] || (OFFICE_TIERS_STATUS_OK.has(k) ? k : 'resting') }
 const OFFICE_TIERS_STATUS_OK = new Set(['working', 'meeting', 'delivering', 'presenting', 'waiting', 'resting', 'off_work'])
-// sizes: 장면(400px) 기준 캐릭터 높이 % (sit = 책상·의자에 앉은 상반신, stand = 서서 걷는 전신, boss = 사장)
+// sizes: 장면(400px) 기준 캐릭터 높이 % (sit = 의자·벤치·소파에 앉은 전신(다리 포함), stand = 서서 걷는 전신, boss = 사장)
 // staff: 회사원 자리(의자 앞) 닻 좌표, flip: 모니터 쪽(책상)을 향하도록 좌우 반전
-// meeting: 회의 테이블·벤치 자리 · rest: 소파/휴게 공간(수면 zzz) · idle: 대기 장소 · roam: 결과 전달 통로 · door: 출근 입구
+// boss: 사장(태경) 자리 — 각 배경의 사장 책상 가죽 회장 의자 좌석에 정확히 앉도록 맞춘 좌표(화이트보드·벽과 겹치지 않음)
+// spare: 직원 책상 수보다 많은 멤버(t1은 책상 4개에 7명)가 쓸 추가 좌석(라운지 벤치·소파) · rest: 소파 쿠션·휴게 벤치 등 낮잠 자리(우선순위 순)
+// meeting: 회의 테이블·벤치 자리 · idle: 대기 장소 · roam: 결과 전달 통로 · door: 출근 입구
+// 주의(12-22): 착석 좌표(staff·spare·meeting·rest)는 이제 '발(스프라이트 아래 끝)' 기준이다.
+// 착석 스프라이트가 허벅지·정강이·신발까지 있는 전신(46px→61px)으로 바뀌어 다리 15px(장면 약 18px)만큼
+// 좌표를 아래로 내렸다. boss·idle·roam·door는 서 있는 발 기준 그대로다.
+// flip=true → 오른쪽 아래(↘) 향해 앉음(책상·모니터가 오른쪽), flip=false → 왼쪽 아래(↙). 배경 의자·벤치·소파 방향에 맞춘다.
 const OFFICE_TIERS = {
   t1: {
     label: '소형 스튜디오', range: '3–4명', bg: 'office-bg-small.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 14 },
-    boss: { x: 598, y: 132, flip: false },
+    sizes: { sit: 17.9, stand: 14.5, boss: 18.6 },
+    boss: { x: 616, y: 130, flip: false },
     staff: [
-      { x: 340, y: 212, flip: true }, { x: 381, y: 367, flip: false },
-      { x: 223, y: 276, flip: true }, { x: 505, y: 300, flip: false },
+      { x: 340, y: 230, flip: true }, { x: 381, y: 385, flip: false },
+      { x: 223, y: 294, flip: true }, { x: 505, y: 318, flip: false },
+    ],
+    spare: [
+      { x: 645, y: 288, flip: true }, { x: 762, y: 234, flip: false }, { x: 748, y: 360, flip: true },
     ],
     meeting: [
-      { x: 762, y: 216, flip: false }, { x: 645, y: 270, flip: true }, { x: 700, y: 172, flip: false },
+      { x: 762, y: 234, flip: false }, { x: 645, y: 288, flip: true }, { x: 700, y: 190, flip: true },
     ],
     rest: [
-      { x: 760, y: 316, flip: false }, { x: 820, y: 336, flip: true }, { x: 676, y: 356, flip: true },
+      { x: 748, y: 360, flip: true }, { x: 786, y: 348, flip: true },
+      { x: 762, y: 234, flip: false }, { x: 645, y: 288, flip: true },
     ],
-    idle: [{ x: 560, y: 310 }, { x: 600, y: 250 }, { x: 520, y: 342 }],
+    idle: [{ x: 560, y: 310 }, { x: 600, y: 250 }, { x: 520, y: 342 }, { x: 585, y: 355 }, { x: 470, y: 260 }, { x: 600, y: 190 }],
     roam: [{ x: 560, y: 300 }, { x: 630, y: 250 }, { x: 540, y: 355 }, { x: 480, y: 200 }, { x: 660, y: 160 }, { x: 600, y: 350 }],
     door: { x: 40, y: 388 },
   },
   t2: {
     label: '중소형 오피스', range: '5–6명', bg: 'office-bg-mid.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 13.5 },
-    boss: { x: 604, y: 120, flip: false },
+    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
+    boss: { x: 638, y: 110, flip: false },
     staff: [
-      { x: 398, y: 166, flip: true }, { x: 168, y: 285, flip: true },
-      { x: 306, y: 213, flip: true }, { x: 296, y: 359, flip: false },
-      { x: 441, y: 286, flip: false }, { x: 536, y: 242, flip: false },
+      { x: 398, y: 184, flip: true }, { x: 168, y: 303, flip: true },
+      { x: 306, y: 231, flip: true }, { x: 296, y: 377, flip: false },
+      { x: 441, y: 304, flip: false }, { x: 536, y: 260, flip: false },
+    ],
+    spare: [
+      { x: 936, y: 359, flip: false },
     ],
     meeting: [
-      { x: 745, y: 212, flip: false }, { x: 826, y: 236, flip: true }, { x: 790, y: 288, flip: true },
+      { x: 745, y: 230, flip: true }, { x: 826, y: 254, flip: false }, { x: 790, y: 306, flip: true },
     ],
     rest: [
-      { x: 946, y: 318, flip: false }, { x: 846, y: 378, flip: true }, { x: 890, y: 356, flip: false },
+      { x: 936, y: 359, flip: false }, { x: 978, y: 343, flip: false },
+      { x: 824, y: 384, flip: true }, { x: 868, y: 390, flip: true },
     ],
-    idle: [{ x: 600, y: 320 }, { x: 660, y: 300 }, { x: 560, y: 280 }],
+    idle: [{ x: 600, y: 320 }, { x: 660, y: 300 }, { x: 560, y: 280 }, { x: 640, y: 345 }, { x: 520, y: 330 }, { x: 660, y: 250 }],
     roam: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 470, y: 240 }, { x: 680, y: 340 }, { x: 600, y: 210 }, { x: 500, y: 350 }],
     door: { x: 40, y: 388 },
   },
   t3: {
     label: '중형 오피스', range: '7–8명', bg: 'office-bg.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 13.5 },
-    boss: { x: 604, y: 120, flip: false },
+    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
+    boss: { x: 638, y: 110, flip: false },
     staff: [
-      { x: 325, y: 171, flip: true }, { x: 582, y: 279, flip: true },
-      { x: 227, y: 222, flip: true }, { x: 482, y: 327, flip: true },
-      { x: 359, y: 295, flip: false }, { x: 617, y: 397, flip: false },
-      { x: 455, y: 245, flip: false }, { x: 717, y: 357, flip: false },
+      { x: 325, y: 189, flip: true }, { x: 582, y: 297, flip: true },
+      { x: 227, y: 240, flip: true }, { x: 482, y: 345, flip: true },
+      { x: 359, y: 313, flip: false }, { x: 611, y: 396, flip: false },
+      { x: 455, y: 263, flip: false }, { x: 717, y: 375, flip: false },
     ],
+    spare: [],
     meeting: [
-      { x: 745, y: 210, flip: false }, { x: 828, y: 234, flip: true }, { x: 790, y: 286, flip: true },
+      { x: 748, y: 214, flip: true }, { x: 828, y: 252, flip: false }, { x: 790, y: 304, flip: true },
     ],
     rest: [
-      { x: 96, y: 356, flip: false }, { x: 152, y: 344, flip: true }, { x: 248, y: 368, flip: false },
+      { x: 80, y: 378, flip: true }, { x: 120, y: 363, flip: true }, { x: 795, y: 258, flip: false },
     ],
-    idle: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 500, y: 200 }],
+    idle: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 500, y: 200 }, { x: 600, y: 370 }, { x: 690, y: 330 }, { x: 480, y: 360 }],
     roam: [{ x: 540, y: 300 }, { x: 610, y: 340 }, { x: 450, y: 330 }, { x: 670, y: 300 }, { x: 520, y: 200 }, { x: 600, y: 370 }],
     door: { x: 40, y: 388 },
   },
   t4: {
     label: '대형 본사', range: '9–10명', bg: 'office-bg-large.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 13.5 },
-    boss: { x: 604, y: 120, flip: false },
+    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
+    boss: { x: 638, y: 110, flip: false },
     staff: [
-      { x: 402, y: 169, flip: true }, { x: 582, y: 267, flip: true },
-      { x: 307, y: 213, flip: true }, { x: 488, y: 311, flip: true },
-      { x: 440, y: 287, flip: false }, { x: 611, y: 385, flip: false },
-      { x: 531, y: 242, flip: false }, { x: 712, y: 343, flip: false },
-      { x: 167, y: 287, flip: true }, { x: 289, y: 360, flip: false },
+      { x: 402, y: 187, flip: true }, { x: 582, y: 285, flip: true },
+      { x: 307, y: 231, flip: true }, { x: 488, y: 329, flip: true },
+      { x: 440, y: 305, flip: false }, { x: 611, y: 396, flip: false },
+      { x: 531, y: 260, flip: false }, { x: 712, y: 361, flip: false },
+      { x: 167, y: 305, flip: true }, { x: 289, y: 378, flip: false },
     ],
+    spare: [],
     meeting: [
-      { x: 745, y: 210, flip: false }, { x: 826, y: 234, flip: true }, { x: 790, y: 286, flip: true },
+      { x: 745, y: 228, flip: true }, { x: 826, y: 252, flip: false }, { x: 790, y: 304, flip: true },
     ],
     rest: [
-      { x: 946, y: 318, flip: false }, { x: 846, y: 378, flip: true }, { x: 890, y: 356, flip: false },
+      { x: 936, y: 359, flip: false }, { x: 978, y: 343, flip: false },
+      { x: 824, y: 384, flip: true }, { x: 868, y: 390, flip: true },
     ],
-    idle: [{ x: 600, y: 320 }, { x: 680, y: 300 }, { x: 460, y: 330 }],
+    idle: [{ x: 600, y: 320 }, { x: 680, y: 300 }, { x: 460, y: 330 }, { x: 620, y: 360 }, { x: 560, y: 260 }, { x: 380, y: 330 }],
     roam: [{ x: 600, y: 320 }, { x: 540, y: 370 }, { x: 470, y: 330 }, { x: 680, y: 300 }, { x: 560, y: 200 }, { x: 640, y: 360 }],
     door: { x: 40, y: 388 },
   },
@@ -566,12 +587,23 @@ function officeTierKey(view) {
   const n = officePeopleCount(view)
   return n <= 4 ? 't1' : n <= 6 ? 't2' : n <= 8 ? 't3' : 't4'
 }
-function seatAt(list, idx, fallback) {
-  if (!list?.length) return { ...(fallback || { x: 500, y: 300 }) }
-  if (idx < list.length) return { ...list[idx] }
-  const base = list[Math.min(list.length - 1, idx % list.length)]
-  const extra = Math.floor(idx / list.length)
-  return { ...base, x: Math.min(970, Math.max(30, base.x + (idx - list.length + 1) * 26)), y: Math.min(386, base.y + extra * 6) }
+// 자리 배정 도우미(12-22): 같은 좌표를 두 사람이 쓰지 않게 used 집합으로 막는다.
+function seatKey(s) { return Math.round(s.x) + ',' + Math.round(s.y) }
+function takeSeat(pools, used) {
+  for (const pool of pools) {
+    for (const s of (pool || [])) {
+      if (!s) continue
+      const k = seatKey(s)
+      if (!used.has(k)) { used.add(k); return { ...s } }
+    }
+  }
+  return null
+}
+function homeSeat(tier, idx) {
+  if (idx < (tier.staff?.length || 0)) return { ...tier.staff[idx] }
+  const sp = tier.spare || []
+  const j = idx - (tier.staff?.length || 0)
+  return j >= 0 && j < sp.length ? { ...sp[j] } : null
 }
 
 // ── 캐릭터 연출(일하는 중 전구·주황 기운, 회의 잡담, 수면 zzz, 퇴근 빈 자리, 출근 걸어오기) ──
@@ -594,7 +626,7 @@ function actorHtml(a) {
   if (a.poseFlip) cls.push('flip')
   const workfx = (a.st === 'working' && sit && !a.boss) ? '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>' : ''
   const zzz = a.mode === 'sleep' ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
-  const fx = a.hot ? '<span class="aura" aria-hidden="true"></span><img class="fx-bulb" src="/assets/office/fx-bulb.png" alt="" draggable="false"><img class="fx-spark" src="/assets/office/fx-spark.png" alt="" draggable="false">' : ''
+  const fx = a.hot ? `<span class="aura" aria-hidden="true"></span><img class="fx-bulb" src="${assetUrl('fx-bulb.png')}" alt="" draggable="false"><img class="fx-spark" src="${assetUrl('fx-spark.png')}" alt="" draggable="false">` : ''
   return `<div class="${cls.join(' ')}" data-mid="${esc(a.m.id)}" style="left:${px(a.startX)};top:${py(a.startY)};height:${a.startH}%">${fx}${workfx}<span class="shd" aria-hidden="true"></span><div class="bob"><img src="${spriteUrl(a.m.id, a.startSit)}" alt="" draggable="false"></div>${zzz}</div>`
 }
 function awayHtml(o) {
@@ -610,8 +642,9 @@ function tagHtml(m, st, x, y, isBoss) {
 function bubbleHtml(m, text, st, x, y, h) {
   if (!text) return ''
   const long = [...text].length > 24 ? ' long' : ''
-  const bx = Math.max(74, Math.min(926, x)), by = Math.max(30, y - h - 4)
-  const bulb = st === 'delivering' ? '<img class="bulb" src="/assets/office/fx-bulb.png" alt="" draggable="false">' : ''
+  // h는 캐릭터 높이 %(장면 400 기준) — 400 단위로 바꿔 머리 위에 띄운다(예전엔 % 값을 그대로 빼서 말풍선이 머리를 덮었다)
+  const bx = Math.max(74, Math.min(926, x)), by = Math.max(30, y - h * 4 - 5)
+  const bulb = st === 'delivering' ? `<img class="bulb" src="${assetUrl('fx-bulb.png')}" alt="" draggable="false">` : ''
   return `<div class="bubble${long}" data-mid="${esc(m.id)}" style="left:${px(bx)};top:${py(by)}">${bulb}${esc(text)}</div>`
 }
 
@@ -634,26 +667,68 @@ function renderScene() {
   ACTOR_PREV.set('taekyeong', { x: b.x, y: b.y, st: 'working', flip: !!b.flip })
   tags.push(tagHtml(BOSS, 'working', b.x, b.y + 20, true))
 
-  const counts = { meeting: 0, rest: 0, idle: 0, deliver: 0 }
-  members.forEach((m, idx) => {
+  // 자리 배정(12-22): 모든 멤버가 겹치지 않는 서로 다른 자리를 먼저 잡는다.
+  // 1) 근무·퇴근·회의·대기·전달 → 각자 책상(없으면 spare)·회의·대기 자리를 먼저 차지
+  // 2) 휴식 → 소파 쿠션·휴게 벤치를 우선 차지하고, 다 차면 각자 책상 의자에서 낮잠(빈 책상 자리 순)
+  // 예전에는 휴식 자리 3개에 7명이 seatAt 오버플로(26px씩)로 우겨넣어 소파 앞에 겹쳐 쓰러져 있었다.
+  const states = members.map((m) => {
     let st = normMemberStatus(m.status)
     if (QUOTA_OUT.has(m.name) && (st === 'resting' || st === 'waiting')) st = 'off_work'
     if (m.id === BOSS.id) st = 'working'   // 사장님(태경)은 대표 책상 상주 — 자동 퇴근·한도 퇴근 대상이 아니다
-    const home = seatAt(tier.staff, idx)
-    const prev = ACTOR_PREV.get(String(m.id))
-    if (st === 'off_work') {
-      away.push({ m, x: home.x, y: home.y - 2 })
-      tags.push(tagHtml(m, 'off_work', home.x, home.y + 17, false))
-      ACTOR_PREV.set(String(m.id), { x: home.x, y: home.y, st: 'off_work', flip: !!home.flip })
+    return st
+  })
+  const used = new Set()
+  const plan = members.map(() => null)
+  const counts = { meeting: 0, rest: 0, idle: 0, deliver: 0 }
+  const fallbackSeat = (i) => ({ x: 120 + (i % 5) * 150, y: 220 + Math.floor(i / 5) * 70, flip: false })
+
+  states.forEach((st, idx) => {
+    if (!st || st === 'resting') return
+    const home = homeSeat(tier, idx)
+    if (st === 'delivering') {
+      plan[idx] = { slot: { ...tier.roam[(counts.deliver++) % tier.roam.length] }, mode: 'walk' }
       return
     }
-    let slot, mode = 'sit'
-    if (st === 'working') { slot = { ...home }; mode = 'sit' }
-    else if (st === 'meeting' || st === 'presenting') { slot = seatAt(tier.meeting, counts.meeting++, tier.meeting[0]); mode = 'sit' }
-    else if (st === 'resting') { slot = seatAt(tier.rest, counts.rest++, tier.rest[0]); mode = 'sleep' }
-    else if (st === 'waiting') { slot = seatAt(tier.idle, counts.idle++, tier.idle[0]); mode = 'idle' }
-    else if (st === 'delivering') { slot = { ...tier.roam[counts.deliver++ % tier.roam.length] }; mode = 'walk' }
-    else { slot = { ...home }; mode = 'sit' }
+    if (st === 'working' || st === 'off_work') {
+      let slot = null
+      if (home && !used.has(seatKey(home))) { used.add(seatKey(home)); slot = { ...home } }
+      if (!slot) slot = takeSeat([tier.staff, tier.spare, tier.rest], used) || fallbackSeat(idx)
+      plan[idx] = { slot, mode: st === 'off_work' ? 'away' : 'sit' }
+    } else if (st === 'meeting' || st === 'presenting') {
+      const slot = takeSeat([tier.meeting, tier.idle, tier.spare, tier.staff], used) || fallbackSeat(idx)
+      plan[idx] = { slot, mode: 'sit', meetIdx: counts.meeting++ }
+    } else if (st === 'waiting') {
+      const slot = takeSeat([tier.idle, tier.spare, tier.staff], used) || fallbackSeat(idx)
+      plan[idx] = { slot, mode: 'idle' }
+    } else {
+      let slot = null
+      if (home && !used.has(seatKey(home))) { used.add(seatKey(home)); slot = { ...home } }
+      if (!slot) slot = takeSeat([tier.staff, tier.spare, tier.rest], used) || fallbackSeat(idx)
+      plan[idx] = { slot, mode: 'sit' }
+    }
+  })
+  states.forEach((st, idx) => {
+    if (st !== 'resting') return
+    const home = homeSeat(tier, idx)
+    let slot = takeSeat([tier.rest], used)
+    if (!slot && home && !used.has(seatKey(home))) { used.add(seatKey(home)); slot = { ...home } }
+    if (!slot) slot = takeSeat([tier.staff, tier.spare], used)
+    if (!slot) slot = fallbackSeat(idx)
+    plan[idx] = { slot, mode: 'sleep' }
+    counts.rest++
+  })
+
+  members.forEach((m, idx) => {
+    const st = states[idx]
+    const prev = ACTOR_PREV.get(String(m.id))
+    if (st === 'off_work') {
+      const slot = plan[idx].slot
+      away.push({ m, x: slot.x, y: slot.y - 20 })
+      tags.push(tagHtml(m, 'off_work', slot.x, slot.y - 1, false))
+      ACTOR_PREV.set(String(m.id), { x: slot.x, y: slot.y, st: 'off_work', flip: !!slot.flip })
+      return
+    }
+    const slot = plan[idx].slot, mode = plan[idx].mode
 
     // 자리 이동: 이전 자리(또는 퇴근 뒤 출근은 입구)에서 새 자리로 걸어간다
     let startX = slot.x, startY = slot.y, startFlip = !!slot.flip, walk = false, fromSt = null
@@ -675,11 +750,12 @@ function renderScene() {
     })
 
     // 이름표(최종 자리 기준) — 앉은 캐릭터는 무릎·의자 아래쪽에 붙인다
-    tags.push(tagHtml(m, st, slot.x, slot.y + (sit ? 17 : 5), false))
+    // 앉은 캐릭터 이름표 — 좌석 좌표가 발 기준이라 발 바로 밑에 붙인다
+    tags.push(tagHtml(m, st, slot.x, slot.y + (sit ? 2 : 5), false))
 
     // 말풍선: 회의 잡담 · 전달/발표 · 작업 중 한마디
     let speech = ''
-    if (st === 'meeting' || st === 'presenting') speech = String(m.speech || '').trim() || MEETING_CHATTER[(counts.meeting - 1 + counts.deliver) % MEETING_CHATTER.length]
+    if (st === 'meeting' || st === 'presenting') speech = String(m.speech || '').trim() || MEETING_CHATTER[((plan[idx].meetIdx ?? 0) + counts.deliver) % MEETING_CHATTER.length]
     else if (st === 'delivering') speech = String(m.speech || '').trim() || '완료!'
     else if (st === 'waiting' || st === 'working') speech = String(m.speech || '').trim()
     if (speech) bubbles.push(bubbleHtml(m, speech, st, slot.x, slot.y, sit ? tier.sizes.sit : tier.sizes.stand))
@@ -702,13 +778,14 @@ function renderScene() {
   startAmbient(entries, tier)
 }
 
-const BULB_HTML = '<img class="bulb" src="/assets/office/fx-bulb.png" alt="" draggable="false">'
+const BULB_HTML = `<img class="bulb" src="${assetUrl('fx-bulb.png')}" alt="" draggable="false">`
 let SCENE_TIER = ''
 function applySceneTier(tierKey, tier) {
   if (SCENE_TIER !== tierKey) {
     SCENE_TIER = tierKey
     const bg = $('#sceneBg')
-    if (bg && bg.getAttribute('src') !== SCENE_URL + tier.bg) bg.setAttribute('src', SCENE_URL + tier.bg)
+    const bgSrc = assetUrl(tier.bg)
+    if (bg && bg.getAttribute('src') !== bgSrc) bg.setAttribute('src', bgSrc)
   }
   if (!EMBED) {
     const badge = $('#tierBadge')
