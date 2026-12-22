@@ -84,6 +84,18 @@ export function ownerAuth({ HOME, OWNER, now = Date.now, ttlSecs = Number(proces
     },
     logoutAll() { const c = read(); c.sessions = []; write(c) },
 
+    // 앱 내장 WebView(금콩 앱 등)용 세션(12-22). 방 주인 열쇠 헤더로 요청한 앱에만 발급한다.
+    // 같은 기기 표식(client)의 옛 세션은 지워 10개 세션 한도를 잡아먹지 않게 한다.
+    // 쿠키에 넣을 세션 값 그 자체이므로 응답 본문 밖(로그·파일)에는 남기지 않는다.
+    appSession(client = '') {
+      const clean = String(client || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32)
+      const ua = 'app-webview:' + (clean || 'unknown')
+      const c = read(), t = randomBytes(32).toString('base64url'), at = now()
+      c.sessions = [...c.sessions.filter((s) => s.exp > at && s.ua !== ua), { h: sha(t), at, exp: at + SESSION_MS, ua }].slice(-MAX_SESSIONS)
+      write(c)
+      return { token: t, maxAge: Math.floor(SESSION_MS / 1000), expiresAt: at + SESSION_MS }
+    },
+
     // ── QR 로그인 ─────────────────────────────────────────────
     // 만든 브라우저에만 id·secret을 돌려준다. QR에는 승인 주소(비밀 조각 포함)를 넣는다
     newQr({ origin, ua = '', ip = '' } = {}) {

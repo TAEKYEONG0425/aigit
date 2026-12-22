@@ -50,6 +50,22 @@ test('방 주인 로그인: 세션은 30일이 지나면 만료된다', () => {
   clock = t0 + 31 * 86400e3; assert.equal(OA.who(t), null)
 })
 
+test('앱 WebView 세션(12-22): 같은 기기 표식은 하나만 남기고 브라우저 세션은 건드리지 않는다', () => {
+  const H = tmp(), OA = ownerAuth({ HOME: H, OWNER: 'd'.repeat(48) })
+  const a = OA.appSession('phoneA')
+  assert.match(a.token, /^[A-Za-z0-9_-]{40,}$/)
+  assert.ok(OA.who(a.token))
+  assert.equal(a.maxAge, 30 * 86400)
+  const other = OA.login('iPhone Safari')
+  const a2 = OA.appSession('phoneA')            // 같은 기기의 새 세션 → 옛 세션(a)은 정리
+  assert.equal(OA.who(a.token), null)
+  assert.ok(OA.who(a2.token)); assert.ok(OA.who(other))
+  assert.equal(OA.status().sessions, 2)         // phoneA 하나 + 브라우저 하나
+  const b = OA.appSession('phoneB')
+  assert.ok(OA.who(b.token)); assert.ok(OA.who(a2.token)); assert.equal(OA.status().sessions, 3)
+  assert.ok(!fs.readFileSync(path.join(H, 'owner-login.json'), 'utf8').includes(a2.token), '세션 값은 해시만 남는다')
+})
+
 // ── 단위: QR 챌린지 ────────────────────────────────────────────────
 test('QR 챌린지: 3분 만료·1회용·비밀 조각이 맞아야 승인·수령', () => {
   const H = tmp(), t0 = 1_700_000_000_000
@@ -125,6 +141,26 @@ test('방 주인 로그인: 공개 도메인에서 미인증 차단·로그인 �
     r = await ext({ path: '/api/rooms', headers: { cookie: ck } }); assert.equal(r.status, 200)
     r = await ext({ path: '/', headers: { cookie: ck } }); assert.equal(r.status, 200); assert.ok(!/name="pass"/.test(r.text))   // 로그인 화면이 아니라 대화방 화면
     assert.equal((await ext({ path: '/api/rooms', headers: { 'x-agenttalk': 'f'.repeat(48) } })).status, 401)   // 틀린 열쇠는 안 된다
+
+    // 4-1) 앱 내장 WebView 세션(12-22): 방 주인 열쇠 헤더로만 발급, 그 쿠키로 /office?embed=1이 열린다
+    r = await ext({ method: 'POST', path: '/api/auth/web-session', body: '{}', headers: { 'content-type': 'application/json' } }); assert.equal(r.status, 401)
+    r = await ext({ method: 'POST', path: '/api/auth/web-session', body: '{}', headers: { 'content-type': 'application/json', 'x-agenttalk': 'f'.repeat(48) } }); assert.equal(r.status, 401)
+    r = await ext({ method: 'POST', path: '/api/auth/web-session', body: JSON.stringify({ client: 'testphone' }), headers: { 'content-type': 'application/json', 'x-mailbox-key': OWN } })
+    assert.equal(r.status, 200); assert.equal(r.json.ok, true); assert.equal(r.json.name, 'ag_owner_s'); assert.match(r.json.token, /^[A-Za-z0-9_-]{40,}$/)
+    assert.match(String(r.headers['cache-control']), /no-store/)
+    const ckApp = 'ag_owner_s=' + r.json.token
+    r = await ext({ path: '/office?room=abcd1234&embed=1', headers: { cookie: ckApp } }); assert.equal(r.status, 200); assert.match(r.text, /<!doctype/i)
+    // 임베드 오피스는 세션이 없으면 QR 로그인 화면이 아니라 401 — 앱이 열쇠 헤더로 세션을 새로 받아 다시 연다
+    r = await ext({ path: '/office?room=abcd1234&embed=1' }); assert.equal(r.status, 401); assert.equal(r.headers.location, undefined)
+    // ?k= 링크(구형 앱·브라우저 링크)는 그대로 303 → /office?room=…&embed=1 + 쿠키
+    r = await ext({ path: `/office?room=abcd1234&embed=1&k=${OWN}` }); assert.equal(r.status, 303); assert.equal(r.headers.location, '/office?room=abcd1234&embed=1'); assert.match(cookieFrom(r), /^ag_owner_s=/)
+    // 같은 기기 표식으로 다시 받으면 세션은 하나만 남는다(10개 한도를 잡아먹지 않는다)
+    const sessBefore = (await ext({ path: '/api/auth/status', headers: { 'x-agenttalk': OWN } })).json.sessions
+    const same = await ext({ method: 'POST', path: '/api/auth/web-session', body: JSON.stringify({ client: 'testphone' }), headers: { 'content-type': 'application/json', 'x-agenttalk': OWN } })
+    assert.equal(same.status, 200)
+    const sessAfter = (await ext({ path: '/api/auth/status', headers: { 'x-agenttalk': OWN } })).json.sessions
+    assert.equal(sessAfter, sessBefore)
+    assert.equal((await ext({ path: '/api/rooms', headers: { cookie: 'ag_owner_s=' + same.json.token } })).status, 200)
 
     // 5) 비밀번호를 정하기 전에는 QR을 만들지 않는다
     assert.equal((await ext({ method: 'POST', path: '/api/auth/qr', body: '{}', headers: { 'content-type': 'application/json' } })).status, 409)

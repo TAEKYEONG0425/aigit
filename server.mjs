@@ -496,6 +496,8 @@ http.createServer(async (q, s) => {
       if (q.method === 'GET' && (u.pathname === '/' || u.pathname === '/index.html' || isOfficePage)) {   // 브라우저로 들어온 방 주인: ?k= 열쇠가 있으면 세션 쿠키로 바꿔 주고, 없으면 로그인 화면으로
         const k = String(u.searchParams.get('k') || '')
         if (same(k, OWNER)) { const keep = new URLSearchParams(u.search); keep.delete('k'); const qs = keep.toString(); s.writeHead(303, { location: (isOfficePage ? '/office' : '/') + (qs ? '?' + qs : ''), 'cache-control': 'no-store', 'set-cookie': OA.cookieSet(OA.login(String(q.headers['user-agent'] || '') + ' ?k')) }); return s.end() }
+        // 앱 카드 안 임베드 오피스(embed=1)에는 QR 로그인 화면을 띄우지 않는다(12-22): 세션이 없으면 401만 — 앱이 열쇠 헤더로 세션을 새로 받아 다시 연다
+        if (isOfficePage && String(u.searchParams.get('embed') || '') === '1') { s.writeHead(401, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); return s.end('<!doctype html><html lang="ko"><meta charset="utf-8"><p>AI 오피스 로그인이 필요합니다</p></html>') }
         s.writeHead(303, { location: '/login', 'cache-control': 'no-store' }); return s.end()
       }
       throw bad('로그인이 필요합니다', 401)
