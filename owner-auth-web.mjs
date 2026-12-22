@@ -6,6 +6,7 @@
 //  - POST /api/auth/qr          QR 챌린지 만들기(로그인 전에도 부를 수 있다)
 //  - GET  /api/auth/qr          승인됐는지 확인 → 승인됐으면 세션 쿠키를 준다(1회용)
 //  - GET  /api/auth/status      설정 화면: 비밀번호를 정했는지·로그인된 기기 수(방 주인만)
+//  - POST /api/auth/web-session 앱 내장 WebView용 세션 쿠키 값(방 주인 열쇠 헤더·쿠키로만) — 새 세션 하나
 //  - POST /api/auth/password    비밀번호 정하기·바꾸기(방 주인만)
 //  - POST /api/auth/logout      이 기기/모든 기기 로그아웃(방 주인만)
 import { cookieOf } from './owner-login.mjs'
@@ -165,6 +166,13 @@ export async function authRoutes({ q, s, u, seg, OA, isOwner, session, origin, h
     return json(200, { ok: false, state: r.state })
   }
   if (!isOwner) return json(401, { error: '권한 없음' })
+  // 앱 내장 WebView(금콩 앱)가 자기 WebView 쿠키에 넣을 세션 하나를 받는다(12-22).
+  // 주소(?k=)에 방 주인 열쇠를 싣지 않게 — 이미 방 주인으로 인증한 요청(열쇠 헤더/세션 쿠키)에만 준다.
+  if (q.method === 'POST' && segs[0] === 'web-session' && !segs[1]) {
+    const b = await readJson().catch(() => ({}))
+    const s = OA.appSession(b && b.client)
+    return json(200, { ok: true, name: 'ag_owner_s', token: s.token, maxAge: s.maxAge, expiresAt: s.expiresAt })
+  }
   if (q.method === 'GET' && segs[0] === 'status' && !segs[1]) {
     const st = OA.status()
     return json(200, { hasPass: st.hasPass, sessions: st.sessions, updatedAt: st.updatedAt, via: session ? 'cookie' : 'key', host: host || null })
