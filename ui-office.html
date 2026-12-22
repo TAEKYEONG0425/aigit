@@ -459,7 +459,7 @@ function setMsg(html) {
 const SCENE_URL = '/assets/office/'
 // 그림 캐시 깨기(12-22): 서버가 그림에 max-age=86400(24시간)을 보내는데 배경·좌표를 바꿔도 주소가 같아서 폰 WebView가 옛 배경을 계속 보여 줬다(옛 t1 배경=사장 책상 없음, 새 좌표가 화이트보드 위에 찍힘).
 // 그림 주소에 버전을 붙여 배경·캐릭터를 새로 받게 한다. 그림이 바뀌면 이 값만 올리면 된다.
-const ASSET_VER = '?v=2'
+const ASSET_VER = '?v=3'
 const assetUrl = (name) => SCENE_URL + name + ASSET_VER
 const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung', 'muse', 'aside', 'orca', 'taekyeong'])
 const spriteUrl = (id, sit) => assetUrl('char-' + (SPRITE_IDS.has(id) ? id : 'kong') + (sit ? '-sit' : '') + '.png')
@@ -469,29 +469,33 @@ const MEETING_CHATTER = ['여기 확인!', '수정 끝!', '좋아요~', '이거 
 const STATUS_ALIAS = { offline: 'off_work', away: 'off_work', offwork: 'off_work', 'off-work': 'off_work', out: 'off_work', '퇴근': 'off_work', '회의': 'meeting', '회의 중': 'meeting', idle: 'resting', sleep: 'resting', rest: 'resting', '휴식': 'resting' }
 const normMemberStatus = (s) => { const k = String(s || '').trim(); return STATUS_ALIAS[k] || (OFFICE_TIERS_STATUS_OK.has(k) ? k : 'resting') }
 const OFFICE_TIERS_STATUS_OK = new Set(['working', 'meeting', 'delivering', 'presenting', 'waiting', 'resting', 'off_work'])
-// sizes: 장면(400px) 기준 캐릭터 높이 % (sit = 책상·의자에 앉은 상반신, stand = 서서 걷는 전신, boss = 사장)
+// sizes: 장면(400px) 기준 캐릭터 높이 % (sit = 의자·벤치·소파에 앉은 전신(다리 포함), stand = 서서 걷는 전신, boss = 사장)
 // staff: 회사원 자리(의자 앞) 닻 좌표, flip: 모니터 쪽(책상)을 향하도록 좌우 반전
 // boss: 사장(태경) 자리 — 각 배경의 사장 책상 가죽 회장 의자 좌석에 정확히 앉도록 맞춘 좌표(화이트보드·벽과 겹치지 않음)
 // spare: 직원 책상 수보다 많은 멤버(t1은 책상 4개에 7명)가 쓸 추가 좌석(라운지 벤치·소파) · rest: 소파 쿠션·휴게 벤치 등 낮잠 자리(우선순위 순)
 // meeting: 회의 테이블·벤치 자리 · idle: 대기 장소 · roam: 결과 전달 통로 · door: 출근 입구
+// 주의(12-22): 착석 좌표(staff·spare·meeting·rest)는 이제 '발(스프라이트 아래 끝)' 기준이다.
+// 착석 스프라이트가 허벅지·정강이·신발까지 있는 전신(46px→61px)으로 바뀌어 다리 15px(장면 약 18px)만큼
+// 좌표를 아래로 내렸다. boss·idle·roam·door는 서 있는 발 기준 그대로다.
+// flip=true → 오른쪽 아래(↘) 향해 앉음(책상·모니터가 오른쪽), flip=false → 왼쪽 아래(↙). 배경 의자·벤치·소파 방향에 맞춘다.
 const OFFICE_TIERS = {
   t1: {
     label: '소형 스튜디오', range: '3–4명', bg: 'office-bg-small.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 14 },
+    sizes: { sit: 17.9, stand: 14.5, boss: 18.6 },
     boss: { x: 616, y: 130, flip: false },
     staff: [
-      { x: 340, y: 212, flip: true }, { x: 381, y: 367, flip: false },
-      { x: 223, y: 276, flip: true }, { x: 505, y: 300, flip: false },
+      { x: 340, y: 230, flip: true }, { x: 381, y: 385, flip: false },
+      { x: 223, y: 294, flip: true }, { x: 505, y: 318, flip: false },
     ],
     spare: [
-      { x: 645, y: 270, flip: true }, { x: 762, y: 216, flip: false }, { x: 748, y: 342, flip: false },
+      { x: 645, y: 288, flip: true }, { x: 762, y: 234, flip: false }, { x: 748, y: 360, flip: true },
     ],
     meeting: [
-      { x: 762, y: 216, flip: false }, { x: 645, y: 270, flip: true }, { x: 700, y: 172, flip: false },
+      { x: 762, y: 234, flip: false }, { x: 645, y: 288, flip: true }, { x: 700, y: 190, flip: true },
     ],
     rest: [
-      { x: 748, y: 342, flip: false }, { x: 786, y: 330, flip: true },
-      { x: 762, y: 216, flip: false }, { x: 645, y: 270, flip: true },
+      { x: 748, y: 360, flip: true }, { x: 786, y: 348, flip: true },
+      { x: 762, y: 234, flip: false }, { x: 645, y: 288, flip: true },
     ],
     idle: [{ x: 560, y: 310 }, { x: 600, y: 250 }, { x: 520, y: 342 }, { x: 585, y: 355 }, { x: 470, y: 260 }, { x: 600, y: 190 }],
     roam: [{ x: 560, y: 300 }, { x: 630, y: 250 }, { x: 540, y: 355 }, { x: 480, y: 200 }, { x: 660, y: 160 }, { x: 600, y: 350 }],
@@ -499,22 +503,22 @@ const OFFICE_TIERS = {
   },
   t2: {
     label: '중소형 오피스', range: '5–6명', bg: 'office-bg-mid.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 13.5 },
+    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
     boss: { x: 638, y: 110, flip: false },
     staff: [
-      { x: 398, y: 166, flip: true }, { x: 168, y: 285, flip: true },
-      { x: 306, y: 213, flip: true }, { x: 296, y: 359, flip: false },
-      { x: 441, y: 286, flip: false }, { x: 536, y: 242, flip: false },
+      { x: 398, y: 184, flip: true }, { x: 168, y: 303, flip: true },
+      { x: 306, y: 231, flip: true }, { x: 296, y: 377, flip: false },
+      { x: 441, y: 304, flip: false }, { x: 536, y: 260, flip: false },
     ],
     spare: [
-      { x: 936, y: 341, flip: false },
+      { x: 936, y: 359, flip: false },
     ],
     meeting: [
-      { x: 745, y: 212, flip: false }, { x: 826, y: 236, flip: true }, { x: 790, y: 288, flip: true },
+      { x: 745, y: 230, flip: true }, { x: 826, y: 254, flip: false }, { x: 790, y: 306, flip: true },
     ],
     rest: [
-      { x: 936, y: 341, flip: false }, { x: 978, y: 325, flip: true },
-      { x: 824, y: 366, flip: false }, { x: 868, y: 372, flip: true },
+      { x: 936, y: 359, flip: false }, { x: 978, y: 343, flip: false },
+      { x: 824, y: 384, flip: true }, { x: 868, y: 390, flip: true },
     ],
     idle: [{ x: 600, y: 320 }, { x: 660, y: 300 }, { x: 560, y: 280 }, { x: 640, y: 345 }, { x: 520, y: 330 }, { x: 660, y: 250 }],
     roam: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 470, y: 240 }, { x: 680, y: 340 }, { x: 600, y: 210 }, { x: 500, y: 350 }],
@@ -522,20 +526,20 @@ const OFFICE_TIERS = {
   },
   t3: {
     label: '중형 오피스', range: '7–8명', bg: 'office-bg.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 13.5 },
+    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
     boss: { x: 638, y: 110, flip: false },
     staff: [
-      { x: 325, y: 171, flip: true }, { x: 582, y: 279, flip: true },
-      { x: 227, y: 222, flip: true }, { x: 482, y: 327, flip: true },
-      { x: 359, y: 295, flip: false }, { x: 611, y: 378, flip: false },
-      { x: 455, y: 245, flip: false }, { x: 717, y: 357, flip: false },
+      { x: 325, y: 189, flip: true }, { x: 582, y: 297, flip: true },
+      { x: 227, y: 240, flip: true }, { x: 482, y: 345, flip: true },
+      { x: 359, y: 313, flip: false }, { x: 611, y: 396, flip: false },
+      { x: 455, y: 263, flip: false }, { x: 717, y: 375, flip: false },
     ],
     spare: [],
     meeting: [
-      { x: 748, y: 196, flip: false }, { x: 828, y: 234, flip: true }, { x: 790, y: 286, flip: true },
+      { x: 748, y: 214, flip: true }, { x: 828, y: 252, flip: false }, { x: 790, y: 304, flip: true },
     ],
     rest: [
-      { x: 80, y: 360, flip: false }, { x: 120, y: 345, flip: true }, { x: 795, y: 240, flip: false },
+      { x: 80, y: 378, flip: true }, { x: 120, y: 363, flip: true }, { x: 795, y: 258, flip: false },
     ],
     idle: [{ x: 560, y: 300 }, { x: 640, y: 340 }, { x: 500, y: 200 }, { x: 600, y: 370 }, { x: 690, y: 330 }, { x: 480, y: 360 }],
     roam: [{ x: 540, y: 300 }, { x: 610, y: 340 }, { x: 450, y: 330 }, { x: 670, y: 300 }, { x: 520, y: 200 }, { x: 600, y: 370 }],
@@ -543,22 +547,22 @@ const OFFICE_TIERS = {
   },
   t4: {
     label: '대형 본사', range: '9–10명', bg: 'office-bg-large.png',
-    sizes: { sit: 13.5, stand: 14.5, boss: 13.5 },
+    sizes: { sit: 17.9, stand: 14.5, boss: 17.9 },
     boss: { x: 638, y: 110, flip: false },
     staff: [
-      { x: 402, y: 169, flip: true }, { x: 582, y: 267, flip: true },
-      { x: 307, y: 213, flip: true }, { x: 488, y: 311, flip: true },
-      { x: 440, y: 287, flip: false }, { x: 611, y: 378, flip: false },
-      { x: 531, y: 242, flip: false }, { x: 712, y: 343, flip: false },
-      { x: 167, y: 287, flip: true }, { x: 289, y: 360, flip: false },
+      { x: 402, y: 187, flip: true }, { x: 582, y: 285, flip: true },
+      { x: 307, y: 231, flip: true }, { x: 488, y: 329, flip: true },
+      { x: 440, y: 305, flip: false }, { x: 611, y: 396, flip: false },
+      { x: 531, y: 260, flip: false }, { x: 712, y: 361, flip: false },
+      { x: 167, y: 305, flip: true }, { x: 289, y: 378, flip: false },
     ],
     spare: [],
     meeting: [
-      { x: 745, y: 210, flip: false }, { x: 826, y: 234, flip: true }, { x: 790, y: 286, flip: true },
+      { x: 745, y: 228, flip: true }, { x: 826, y: 252, flip: false }, { x: 790, y: 304, flip: true },
     ],
     rest: [
-      { x: 936, y: 341, flip: false }, { x: 978, y: 325, flip: true },
-      { x: 824, y: 366, flip: false }, { x: 868, y: 372, flip: true },
+      { x: 936, y: 359, flip: false }, { x: 978, y: 343, flip: false },
+      { x: 824, y: 384, flip: true }, { x: 868, y: 390, flip: true },
     ],
     idle: [{ x: 600, y: 320 }, { x: 680, y: 300 }, { x: 460, y: 330 }, { x: 620, y: 360 }, { x: 560, y: 260 }, { x: 380, y: 330 }],
     roam: [{ x: 600, y: 320 }, { x: 540, y: 370 }, { x: 470, y: 330 }, { x: 680, y: 300 }, { x: 560, y: 200 }, { x: 640, y: 360 }],
@@ -719,8 +723,8 @@ function renderScene() {
     const prev = ACTOR_PREV.get(String(m.id))
     if (st === 'off_work') {
       const slot = plan[idx].slot
-      away.push({ m, x: slot.x, y: slot.y - 2 })
-      tags.push(tagHtml(m, 'off_work', slot.x, slot.y + 17, false))
+      away.push({ m, x: slot.x, y: slot.y - 20 })
+      tags.push(tagHtml(m, 'off_work', slot.x, slot.y - 1, false))
       ACTOR_PREV.set(String(m.id), { x: slot.x, y: slot.y, st: 'off_work', flip: !!slot.flip })
       return
     }
@@ -746,7 +750,8 @@ function renderScene() {
     })
 
     // 이름표(최종 자리 기준) — 앉은 캐릭터는 무릎·의자 아래쪽에 붙인다
-    tags.push(tagHtml(m, st, slot.x, slot.y + (sit ? 17 : 5), false))
+    // 앉은 캐릭터 이름표 — 좌석 좌표가 발 기준이라 발 바로 밑에 붙인다
+    tags.push(tagHtml(m, st, slot.x, slot.y + (sit ? 2 : 5), false))
 
     // 말풍선: 회의 잡담 · 전달/발표 · 작업 중 한마디
     let speech = ''
