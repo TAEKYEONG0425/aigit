@@ -229,6 +229,96 @@ test('방 활동으로 멤버 상태 추론: 프로젝트 단계·작성 중·�
   assert.equal(by('taekong').source, 'explicit')
 })
 
+test('자동 퇴근(8시간 미활동): 쉬는·대기 직원은 마지막 활동 8시간 뒤 off_work(idle_8h), 활동 중·사장 태경은 제외', () => {
+  const H = 60 * 60 * 1000, now = 1000 * H
+  assert.equal(OFF.AUTO_OFFWORK_MS, 8 * H)
+  assert.equal(OFF.AUTO_OFFWORK_REASON, 'idle_8h')
+  // 판정: 딱 8시간부터 퇴근 · 활동 중 4상태는 제외 · 사장 태경은 상주라 제외 · 활동 기록 없음은 제외
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', now - 8 * H, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', now - 8 * H + 1, now), null)
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'waiting', now - 8 * H, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', null, now), null)
+  for (const s of ['working', 'meeting', 'presenting', 'delivering']) assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, s, now - 20 * H, now), null, s)
+  assert.equal(OFF.isBossMember({ id: 'taekyeong', name: '태경' }), true)
+  assert.equal(OFF.isBossMember({ name: '태경 - 사장' }), true)
+  assert.equal(OFF.isBossMember(OFF.MEMBER_BY_ID.geumkong), false)
+  assert.equal(OFF.autoOffworkReason({ id: 'taekyeong', name: '태경' }, 'resting', now - 20 * H, now), null)
+
+  // 활동 기록이 없는 빈 상태는 자동 퇴근하지 않는다
+  const empty = OFF.buildOfficeView(OFF.emptyState('abcd1234'), { id: 'abcd1234', people: [], messages: [] }, { now })
+  assert.ok(empty.members.every((m) => m.status === 'resting' && m.source === 'default' && m.lastActiveAt === null && m.reason === undefined))
+
+  // 명시 상태: 마지막 활동(명시 상태 시각)이 8시간 이상 전인 resting·waiting만 자동 퇴근
+  const st = OFF.emptyState('abcd1234')
+  OFF.applyUpdate(st, { member: '귤콩', status: 'resting', speech: '잠깐 쉼' }, { now: now - 8 * H })
+  OFF.applyUpdate(st, { member: '콩', status: 'waiting' }, { now: now - 8 * H + 1 })
+  OFF.applyUpdate(st, { member: '금콩', status: 'working', task: '개발' }, { now: now - 20 * H })
+  const v = OFF.buildOfficeView(st, { id: 'abcd1234', people: [], messages: [] }, { now })
+  const by = (id) => v.members.find((m) => m.id === id)
+  assert.equal(by('gyulkong').status, 'off_work')
+  assert.equal(by('gyulkong').scene, 'away')
+  assert.equal(by('gyulkong').reason, 'idle_8h')
+  assert.equal(by('gyulkong').lastActiveAt, now - 8 * H)
+  assert.equal(by('kong').status, 'waiting')
+  assert.equal(by('kong').reason, undefined)
+  assert.equal(by('geumkong').status, 'working')     // 활동 중(working)은 오래돼도 그대로
+  assert.equal(by('geumkong').reason, undefined)
+})
+
+test('자동 퇴근 활동 시각: 최근 메시지·답하는 중·작업 시각이 8시간 안이면 유지, 호출·작업 시작이면 즉시 working으로 출근', () => {
+  const H = 60 * 60 * 1000, T = 1000 * H, now = T + 10 * H
+  const room = {
+    id: 'abcd1234',
+    people: [
+      { id: 'a1', name: '금콩 - 팀장', state: 'joined' },
+      { id: 'a2', name: '제미나이 - 조사', state: 'joined' },
+      { id: 'a3', name: '태콩 - 검토', state: 'joined' },
+    ],
+    active: {},
+    messages: [
+      { n: 1, from: '제미나이 - 조사', by: 'a2', text: '조사 끝', kind: 'talk', at: T + 1 * H },   // 9시간 전 → 퇴근
+      { n: 2, from: '태콩 - 검토', by: 'a3', text: '검토 중', kind: 'talk', at: T + 3 * H },      // 7시간 전 → 아직 휴식
+    ],
+  }
+  const st = OFF.emptyState('abcd1234')
+  OFF.applyUpdate(st, { member: '금콩', status: 'resting' }, { now: T + 1 * H })   // 명시 resting도 9시간 전
+  let v = OFF.buildOfficeView(st, room, { now })
+  const by = (id) => v.members.find((m) => m.id === id)
+  assert.equal(by('gemini').status, 'off_work'); assert.equal(by('gemini').reason, 'idle_8h'); assert.equal(by('gemini').lastActiveAt, T + 1 * H)
+  assert.equal(by('taekong').status, 'resting'); assert.equal(by('taekong').reason, undefined); assert.equal(by('taekong').lastActiveAt, T + 3 * H)
+  assert.equal(by('geumkong').status, 'off_work'); assert.equal(by('geumkong').reason, 'idle_8h')
+  assert.equal(by('kung').status, 'resting'); assert.equal(by('kung').reason, undefined)   // 활동 기록 없음
+
+  // 다시 호출(답하는 중 active)되면 낡은 명시 resting 대신 즉시 working(출근)
+  room.active = { a1: now - 60000 }
+  v = OFF.buildOfficeView(st, room, { now })
+  assert.equal(by('geumkong').status, 'working')
+  assert.equal(by('geumkong').reason, undefined)
+  assert.equal(by('geumkong').lastActiveAt, now - 60000)
+
+  // 작업 시작(project worker 갱신)도 즉시 출근 — 10시간 전 대기 작업자는 퇴근, 시작된 작업자는 working
+  const st2 = OFF.emptyState('abcd1234')
+  OFF.applyCommand(st2, { text: '신제품 소개 페이지', projectTitle: '신제품 소개' }, { now: T })
+  v = OFF.buildOfficeView(st2, { id: 'abcd1234', people: [], messages: [] }, { now })
+  const by2 = (id) => v.members.find((m) => m.id === id)
+  assert.equal(by2('gemini').status, 'off_work'); assert.equal(by2('gemini').reason, 'idle_8h')   // 분배 대기 10시간 경과
+  assert.equal(by2('gpt').status, 'off_work')
+  assert.equal(by2('geumkong').status, 'presenting'); assert.equal(by2('geumkong').reason, undefined)   // 팀장은 활동 중
+  assert.equal(by2('taekong').status, 'off_work')       // 검토 대기 10시간 경과
+  OFF.applyUpdate(st2, { worker: 'gemini', status: 'in_progress', task: '시장 조사' }, { now: now - 1000 })
+  v = OFF.buildOfficeView(st2, { id: 'abcd1234', people: [], messages: [] }, { now })
+  assert.equal(by2('gemini').status, 'working')
+  assert.equal(by2('gemini').reason, undefined)
+  assert.equal(by2('gemini').lastActiveAt, now - 1000)
+  assert.equal(by2('gpt').status, 'off_work')
+
+  // 답하는 중(active) 시각도 활동 시각 — 9시간 전이면 퇴근
+  const room3 = { id: 'abcd1234', people: [{ id: 'a1', name: '금콩 - 팀장', state: 'joined' }], active: { a1: now - 9 * H }, messages: [] }
+  const v3 = OFF.buildOfficeView(OFF.emptyState('abcd1234'), room3, { now })
+  assert.equal(v3.members.find((m) => m.id === 'geumkong').status, 'off_work')
+  assert.equal(v3.members.find((m) => m.id === 'geumkong').reason, 'idle_8h')
+})
+
 test('방별 상태 파일: HOME/office/<room>.json(0600) 저장·읽기·삭제', () => {
   const home = tmp()
   const st = OFF.emptyState('abcd1234')

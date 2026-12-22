@@ -598,10 +598,12 @@ function actorHtml(a) {
   return `<div class="${cls.join(' ')}" data-mid="${esc(a.m.id)}" style="left:${px(a.startX)};top:${py(a.startY)};height:${a.startH}%">${fx}${workfx}<span class="shd" aria-hidden="true"></span><div class="bob"><img src="${spriteUrl(a.m.id, a.startSit)}" alt="" draggable="false"></div>${zzz}</div>`
 }
 function awayHtml(o) {
-  return `<div class="away" data-mid="${esc(o.m.id)}" style="left:${px(o.x)};top:${py(o.y)}" title="${esc(o.m.name)} · 퇴근(자리 비움)"><i></i>퇴근</div>`
+  const why = o.m.reason === 'idle_8h' ? ' · 8시간 이상 미활동' : ''
+  return `<div class="away" data-mid="${esc(o.m.id)}" style="left:${px(o.x)};top:${py(o.y)}" title="${esc(o.m.name)} · 퇴근(자리 비움)${why}"><i></i>퇴근</div>`
 }
 function tagHtml(m, st, x, y, isBoss) {
-  const label = `${m.name} · ${isBoss ? '사장' : (MEMBER_STATUS_LABEL[st] || st)}${m.task ? ' · ' + m.task : ''}`
+  const why = !isBoss && m.reason === 'idle_8h' ? ' · 8시간 이상 미활동' : ''
+  const label = `${m.name} · ${isBoss ? '사장' : (MEMBER_STATUS_LABEL[st] || st)}${m.task ? ' · ' + m.task : ''}${why}`
   const tx = Math.max(26, Math.min(974, x)), ty = Math.min(382, y)
   return `<span class="tag ${esc(st)}${isBoss ? ' boss' : ''}" data-mid="${esc(m.id)}" style="left:${px(tx)};top:${py(ty)}" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`
 }
@@ -636,6 +638,7 @@ function renderScene() {
   members.forEach((m, idx) => {
     let st = normMemberStatus(m.status)
     if (QUOTA_OUT.has(m.name) && (st === 'resting' || st === 'waiting')) st = 'off_work'
+    if (m.id === BOSS.id) st = 'working'   // 사장님(태경)은 대표 책상 상주 — 자동 퇴근·한도 퇴근 대상이 아니다
     const home = seatAt(tier.staff, idx)
     const prev = ACTOR_PREV.get(String(m.id))
     if (st === 'off_work') {
@@ -693,7 +696,7 @@ function renderScene() {
   $('#bubbles').innerHTML = bubbles.join('')
   $('#tags').innerHTML = tags.join('')
   $('#mstrip').innerHTML = members.map((m) => {
-    const st = normMemberStatus(m.status) === 'resting' && QUOTA_OUT.has(m.name) ? 'off_work' : normMemberStatus(m.status)
+    const st = m.id === BOSS.id ? 'working' : normMemberStatus(m.status) === 'resting' && QUOTA_OUT.has(m.name) ? 'off_work' : normMemberStatus(m.status)
     return `<span class="mc ${esc(st)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}<small>${esc(MEMBER_STATUS_LABEL[st] || st)}</small></span>`
   }).join('')
   startAmbient(entries, tier)
