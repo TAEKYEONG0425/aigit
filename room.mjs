@@ -84,22 +84,38 @@ export function resume(r, text, live) { // 끝난 회의를 같은 방·같은 �
   settle(r)
 }
 export function reinvite(r, p) { if (r.status === 'done') throw new Error('끝난 회의입니다'); if (p.state === 'joined') return; p.state = 'invited'; p.error = null; p.handed = false; p.leased = 0; p.strikes = 0; r.createdAt2 = Date.now(); if (r.handedAt) r.handedAt = Date.now() }
-export function called(r, text) { // @짧은이름(「 - 」 앞). 가장 긴 이름부터 맞추고 뒤에는 조사·문장부호·끝만 온다
-  const out = [], list = r.people.filter((p) => p.state === 'joined' || p.state === 'invited').map((p) => [p.name.split(' - ')[0], p.id]).sort((a, b) => b[0].length - a[0].length)
+const MENTION_TAIL = /^(?:$|[\s.,!?:;)\]]|(?:님|아|야|은|는|이|가|께|도|의|을|를|에게|한테)(?:$|[\s.,!?:;]))/
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const isPickleParticipant = (p) => p.machine === 'pickle' || p.harness === 'pickle' || !!p.pickle   // 피클 다리로 들어온 참가자(금콩·태콩·귤콩 …)
+export function called(r, text) { // @짧은이름(「 - 」 앞)·@피클·@all/@모두/@전체. 가장 긴 이름부터 맞추고 뒤에는 조사·문장부호·끝만 온다
+  text = String(text || '')
+  const out = [], live = r.people.filter((p) => p.state === 'joined' || p.state === 'invited')
+  const list = live.map((p) => [p.name.split(' - ')[0], p.id]).sort((a, b) => b[0].length - a[0].length)
+  const add = (id) => { if (!out.includes(id)) out.push(id) }
   const all = /(^|[\s(])@(all|모두|전체)(?=$|[\s.,!?:;)]|님|에게|한테)/i.test(text)   // @all: 방의 모든 참가자
-  if (all) for (const [, id] of list) if (!out.includes(id)) out.push(id)
+  if (all) for (const [, id] of list) add(id)
+  if (/(^|[\s(])@피클(?=$|[\s.,!?:;)]|님|에게|한테)/.test(text)) for (const p of live) if (isPickleParticipant(p)) add(p.id)   // @피클: 방의 피클 참가자만 부른다(닷·크루·도구는 깨우지 않는다)
   for (const part of text.split('@').slice(1)) {
-    const hit = list.find(([n]) => part.startsWith(n) && /^(?:$|[\s.,!?:;)\]]|(?:님|아|야|은|는|이|가|께|도|의|을|를|에게|한테)(?:$|[\s.,!?:;]))/.test(part.slice(n.length)))
-    if (hit) for (const [n, id] of list) if (n === hit[0] && !out.includes(id)) out.push(id)
+    const hit = list.find(([n]) => part.startsWith(n) && MENTION_TAIL.test(part.slice(n.length)))
+    if (hit) for (const [n, id] of list) if (n === hit[0]) add(id)
   }
   return out
+}
+// @가 붙은 부름이 하나라도 있는가. 참가자에게 닿지 않는 부름(@태경 = 방 주인, 피클이 없는 방의 @피클)도 「지목한 글」로 센다.
+// 이걸 「부름 없음」으로 넘기면 @태경만 쓴 주인 글이 방의 모두(피클·닷·크루)를 깨운다(12-22).
+export function addressed(r, text) {
+  text = String(text || '')
+  if (called(r, text).length) return true
+  const owner = [...new Set(['태경', ownerName()].filter(Boolean))].map(escapeRe).join('|')
+  return new RegExp(`(^|[\\s(])@(?:${owner})(?=$|[\\s.,!?:;)\\]]|(?:님|아|야|은|는|이|가|께|도|의|을|를|에게|한테)(?:$|[\\s.,!?:;]))`, 'i').test(text)
+    || /(^|[\s(])@(?:피클|all|모두|전체)(?=$|[\s.,!?:;)]|님|에게|한테)/i.test(text)
 }
 export const HOST = '주최자'
 export function tell(r, text) { // 화면·소집 명령에서 쓴 글. 누가 썼는지 증명되지 않아 방 주인 이름을 쓰지 않는다(진행자는 에이전트 한 명)
   if (r.status === 'done') throw new Error('끝난 회의입니다')
   post(r, HOST, text, 'owner')
   const c = called(r, text); for (const id of c) if (!r.calls.includes(id)) r.calls.push(id)
-  if (!c.length && r.mod && person(r, r.mod)?.state === 'joined' && r.turn !== r.mod && !r.calls.includes(r.mod)) r.calls.unshift(r.mod) // 끼어든 글은 진행자가 바로 받는다
+  if (!c.length && !addressed(r, text) && r.mod && person(r, r.mod)?.state === 'joined' && r.turn !== r.mod && !r.calls.includes(r.mod)) r.calls.unshift(r.mod) // 끼어든 글은 진행자가 바로 받는다(@태경처럼 참가자가 아닌 부름은 아무도 깨우지 않는다)
   if (r.status === 'closing') { r.status = 'talking'; if (r.rounds) r.round = r.rounds - 1; r.queue = []; r.spoke = 1; r.others = 1; r.still = 0; advance(r) }
   else if (r.status === 'talking') { r.spoke++; r.others = (r.others || 0) + 1 }
 }
@@ -184,7 +200,7 @@ export function chatTell(r, text, ctx) {
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, HOST, text, 'owner'); if (ctx) r.messages[r.messages.length - 1].ctx = ctx   // 피클 단추로 보낸 글이면 어느 카드의 몇 번째 단추인지(피클 앱과 같은 context)
   const c = called(r, text)
-  const ids = (c.length ? c : r.people.filter(live).map((p) => p.id)).filter(turnable(r))
+  const ids = (c.length || addressed(r, text) ? c : r.people.filter(live).map((p) => p.id)).filter(turnable(r))   // @태경만 있는 글은 「부름 없음」으로 넘기지 않는다(전원을 깨우지 않음)
   r.hops = 0   // 방 주인 글이 오면 에이전트끼리 @부름 횟수도 새로 센다(12-05)
   for (const id of ids) activate(r, id)
 }
