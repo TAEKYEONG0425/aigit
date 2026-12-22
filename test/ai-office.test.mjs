@@ -37,21 +37,25 @@ test('빈 상태: 프로젝트 없음, 7명 모두 휴식, 파이프라인 null'
   assert.equal(v.members.length, 7)
   assert.ok(v.members.every((m) => m.status === 'resting' && m.source === 'default' && m.scene === 'sofa'))
   assert.equal(v.room.people, 0)
-  assert.equal(v.room.tier, 'small')
+  assert.equal(v.room.tier, 't1')
 })
 
-test('방 크기 단계(12-22): 단톡방 활성 인원 1~4 소형 · 5~8 중형 · 9+ 대형(나간 사람은 빼고 센다)', () => {
-  assert.equal(OFF.officeTier(0), 'small')
-  assert.equal(OFF.officeTier(4), 'small')
-  assert.equal(OFF.officeTier(5), 'medium')
-  assert.equal(OFF.officeTier(7), 'medium')
-  assert.equal(OFF.officeTier(8), 'medium')
-  assert.equal(OFF.officeTier(9), 'large')
-  assert.equal(OFF.officeTier(12), 'large')
+test('방 크기 단계(12-22, 4단계): 회사원 활성 인원 3~4명 t1 · 5~6명 t2 · 7~8명 t3 · 9~10명+ t4 (나간 사람은 빼고 센다)', () => {
+  assert.equal(OFF.officeTier(0), 't1')
+  assert.equal(OFF.officeTier(3), 't1')
+  assert.equal(OFF.officeTier(4), 't1')
+  assert.equal(OFF.officeTier(5), 't2')
+  assert.equal(OFF.officeTier(6), 't2')
+  assert.equal(OFF.officeTier(7), 't3')
+  assert.equal(OFF.officeTier(8), 't3')
+  assert.equal(OFF.officeTier(9), 't4')
+  assert.equal(OFF.officeTier(10), 't4')
+  assert.equal(OFF.officeTier(12), 't4')
+  assert.deepEqual(OFF.OFFICE_TIER_ALIASES, { small: 't1', medium: 't3', large: 't4' })
   const people = Array.from({ length: 10 }, (_, i) => ({ id: 'p' + i, name: '사람' + i, state: i < 3 ? 'left' : 'joined' }))
   const v = OFF.buildOfficeView(OFF.emptyState('abcd1234'), { id: 'abcd1234', topic: '방', people, messages: [] }, { now: 1000 })
   assert.equal(v.room.people, 7)      // 나간 3명은 세지 않는다
-  assert.equal(v.room.tier, 'medium')
+  assert.equal(v.room.tier, 't3')
 })
 
 test('지시 명령: 새 프로젝트(지시 완료·금콩 팀장 진행 중·작업자 대기)와 제목 갱신', () => {
@@ -155,6 +159,22 @@ test('단계·작업자·하위 단계·수정 루프·최종본 갱신', () => 
   assert.deepEqual(st.members.taekong, { status: 'delivering', speech: '검토 결과 정리했어요', task: '검토 보고', at: 410 })
   OFF.applyUpdate(st, { member: '태콩', status: 'auto' }, { now: 420 })
   assert.equal(st.members.taekong, undefined)
+
+  // 회의(meeting)·퇴근(off_work)·수면(sleep) 상태와 한글 별칭
+  OFF.applyUpdate(st, { member: '금콩', status: 'meeting', speech: '여기 확인!' }, { now: 430 })
+  assert.equal(st.members.geumkong.status, 'meeting')
+  OFF.applyUpdate(st, { member: '쿵', status: '퇴근' }, { now: 431 })
+  assert.equal(st.members.kung.status, 'off_work')
+  OFF.applyUpdate(st, { member: '콩', status: 'sleep' }, { now: 432 })
+  assert.equal(st.members.kong.status, 'resting')
+  const v2 = OFF.buildOfficeView(st, { id: 'abcd1234', people: [], messages: [] }, { now: 440 })
+  assert.equal(v2.members.find((m) => m.id === 'geumkong').scene, 'meeting')
+  assert.equal(v2.members.find((m) => m.id === 'kung').scene, 'away')
+  assert.equal(OFF.MEMBER_STATUS_LABELS.meeting, '회의 중')
+  assert.equal(OFF.MEMBER_STATUS_LABELS.off_work, '퇴근')
+  OFF.applyUpdate(st, { member: '금콩', status: 'auto' }, { now: 450 })
+  OFF.applyUpdate(st, { member: '쿵', status: 'auto' }, { now: 451 })
+  OFF.applyUpdate(st, { member: '콩', status: 'auto' }, { now: 452 })
 
   // 잘못된 값은 거절
   assert.throws(() => OFF.applyUpdate(st, { member: '없는사람', status: 'working' }), /모르는 멤버/)
@@ -340,8 +360,8 @@ test('HTTP: 오피스 조회·지시 명령·상태 갱신·방 글/권한·화�
     assert.match(officePage.body, /embed/)               // 방 카드 임베드 모드(?embed=1) 지원
     assert.match(officePage.headers['content-security-policy'] || '', /default-src 'none'/)
 
-    // 오피스 그림(배경 3단계·캐릭터)은 /assets/office/*.png 로만 공개하고 경로를 벗어나면 404
-    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-large.png', 'char-geumkong.png']) {
+    // 오피스 그림(4단계 배경·캐릭터·효과)은 /assets/office/*.png 로만 공개하고 경로를 벗어나면 404
+    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-mid.png', 'office-bg-large.png', 'char-geumkong.png', 'char-geumkong-sit.png', 'char-taekyeong-sit.png', 'char-muse.png', 'char-aside.png', 'char-orca.png', 'fx-bulb.png', 'fx-spark.png']) {
       const img = await raw('/assets/office/' + name)
       assert.equal(img.status, 200, name)
       assert.match(img.headers['content-type'] || '', /image\/png/, name)
