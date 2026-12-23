@@ -25,12 +25,14 @@ export function isBossMember(m) {
   const name = String(typeof m === 'object' ? (m.name ?? m.member ?? '') : '').normalize('NFKC').trim()
   return id === 'taekyeong' || name.split(' - ')[0].trim() === '태경'
 }
-/** 8시간 이상 미활동으로 자동 퇴근할지 판정한다. 활동 중 상태·사장(태경)·활동 기록 없음은 null */
+/** 8시간 이상 미활동으로 자동 퇴근할지 판정한다. 활동 중 상태·사장(태경)은 null.
+ * 활동 기록이 없거나(null·0·undefined) 한 번도 시작하지 않은 직원도 '오래 쉬는 직원'으로 보고 자동 퇴근시킨다(12-23).
+ * 예전에는 기록이 없으면 계속 null을 돌려줘 콩·쿵이 영원히 휴식(ZZZ)으로 남았다. */
 export function autoOffworkReason(meta, status, lastActiveAt, now, { idleMs = AUTO_OFFWORK_MS } = {}) {
   if (isBossMember(meta)) return null
   if (ACTIVE_STATUS_SET.has(String(status || ''))) return null
-  if (!Number.isFinite(lastActiveAt) || lastActiveAt <= 0) return null
-  if (!Number.isFinite(now) || now - lastActiveAt < idleMs) return null
+  if (!Number.isFinite(now)) return null
+  if (Number.isFinite(lastActiveAt) && lastActiveAt > 0 && now - lastActiveAt < idleMs) return null
   return AUTO_OFFWORK_REASON
 }
 // 오피스 방 크기 4단계(12-22): 회사원(대표 사장 태경 제외) 인원에 맞춰 배경을 고른다.
