@@ -92,7 +92,7 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 
 /* ── 오피스 장면(모듈형 독립 오브젝트 — 빈 방 껍데기 + 낱개 소품·캐릭터 Y 깊이 정렬) ── */
 .office-card{position:relative;border-radius:18px;overflow:hidden;border:1px solid rgba(190,208,244,.13);background:#0b1222;box-shadow:0 14px 36px rgba(0,0,0,.4);flex:none}
-.scene{position:relative;width:100%;aspect-ratio:1000/400;background:#8fd4f4;overflow:hidden}
+.scene{position:relative;width:100%;aspect-ratio:1000/400;background:#c9a26a;overflow:hidden}
 .tier-badge{position:absolute;left:8px;top:7px;z-index:9500;display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 6px;border-radius:4px;background:rgba(26,17,10,.8);border:1px solid rgba(255,222,166,.4);color:#fff3d6;font-size:10px;font-weight:800;letter-spacing:.02em;pointer-events:none;box-shadow:1px 1px 0 rgba(0,0,0,.45);line-height:1.5}
 .tier-badge i{width:6px;height:6px;border-radius:1px;background:#ffb01f;box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block}
 .tier-badge small{font-size:9.5px;font-weight:700;color:#f0d9a8;opacity:.85}
@@ -101,7 +101,8 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .scene-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none;-webkit-user-drag:none;image-rendering:pixelated}
 /* layers: 빈 방 바닥 위에 놓인 모든 가구·소품·캐릭터. 각자 바닥 접점 Y로 z-index가 정해진다 */
 .layers{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.bubbles,.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:9000}
+.bubbles,.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.bubbles{z-index:9500}.tags{z-index:9000}
 /* 낱개 오브젝트 PNG(책상·의자·소파·정수기·화분·회의 테이블…) — 닻은 '바닥 가운데 아래' */
 .obj{position:absolute;display:block;transform:translate(-50%,-100%);transform-origin:50% 100%;image-rendering:pixelated;pointer-events:none;user-select:none;-webkit-user-drag:none}
 .obj.flip{transform:translate(-50%,-100%) scaleX(-1)}
@@ -135,12 +136,10 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .actor .zzz i:nth-child(3){font-size:13px;animation-delay:.7s}
 @keyframes zzzFloat{0%{transform:translateY(3px);opacity:.15}45%{opacity:1}100%{transform:translateY(-7px);opacity:.2}}
 /* 열일 중 — 부드러운 주황 기운 + 불꽃 링 + 머리 위 전구·반짝이 */
-.actor .aura{display:none;position:absolute;left:50%;top:56%;width:210%;height:190%;transform:translate(-50%,-50%);pointer-events:none;z-index:-1;background:radial-gradient(closest-side,rgba(255,181,66,.55) 0%,rgba(255,138,30,.28) 46%,rgba(255,138,30,0) 74%)}
-.actor.hot .aura{display:block;animation:auraPulse 1.15s steps(2,end) infinite}
-@keyframes auraPulse{0%,100%{opacity:.72;transform:translate(-50%,-50%) scale(1)}50%{opacity:1;transform:translate(-50%,-50%) scale(1.08)}}
-.actor .fx-flame{display:none;position:absolute;left:50%;top:56%;width:158%;height:auto;transform:translate(-50%,-50%);z-index:-1;image-rendering:pixelated;pointer-events:none}
-.actor.hot .fx-flame{display:block;animation:flamePulse .42s steps(2,end) infinite}
-@keyframes flamePulse{0%,100%{opacity:.84;transform:translate(-50%,-50%) scale(.97)}50%{opacity:1;transform:translate(-50%,-52%) scale(1.05)}}
+/* 열일 불꽃 — 캐릭터 등 뒤(캐릭터 z보다 바로 아래)에서 머리 위까지 수직으로 뾰족하게 타오른다(둥근 링·바닥 삐져나옴 없음) */
+.actor .fx-flame{display:none;position:absolute;left:50%;bottom:20%;height:158%;width:auto;transform:translateX(-50%);transform-origin:50% 100%;z-index:-1;image-rendering:pixelated;pointer-events:none}
+.actor.hot .fx-flame{display:block;animation:flameFlick .46s steps(2,end) infinite}
+@keyframes flameFlick{0%,100%{transform:translateX(-50%) scale(1,1)}50%{transform:translateX(-50%) scale(1.05,.92) translateY(2%)}}
 .actor .fx-bulb{display:none;position:absolute;left:50%;top:-30%;height:30%;width:auto;transform:translateX(-50%);image-rendering:pixelated;pointer-events:none;filter:drop-shadow(1px 1px 0 rgba(41,25,8,.45));z-index:2}
 .actor.hot .fx-bulb{display:block;animation:bulbFloat 1.7s steps(2,end) infinite}
 @keyframes bulbFloat{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,-16%)}}
@@ -154,10 +153,14 @@ header{display:flex;align-items:center;gap:9px;padding:10px 14px;padding-top:max
 .tag.meeting{border-color:rgba(196,132,252,.85)}
 .mstrip .mc.meeting{border-color:rgba(192,132,252,.55)}
 .mstrip .mc.off_work{opacity:.6;border-style:dashed}
-.bubble{position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:3px;background:#fffbe9;color:#2b1d10;border:2px solid #3b2614;border-radius:3px;padding:3px 8px;font-size:11.5px;font-weight:800;line-height:1.3;max-width:156px;text-align:center;box-shadow:2px 2px 0 rgba(0,0,0,.35);animation:pop .18s steps(2,end)}
+.bubble{position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:3px;background:#fffbe9;color:#2b1d10;border:2px solid #3b2614;border-radius:3px;padding:3px 9px;font-size:13px;font-weight:800;line-height:1.3;max-width:156px;text-align:center;box-shadow:2px 2px 0 rgba(0,0,0,.35);animation:pop .18s steps(2,end)}
 .bubble::after{content:'';position:absolute;left:50%;bottom:-5px;width:7px;height:7px;margin-left:-4px;background:#fffbe9;border-right:2px solid #3b2614;border-bottom:2px solid #3b2614;transform:rotate(45deg)}
 .bubble .bulb{flex:none;width:11px;height:12px;image-rendering:pixelated;display:block}
 .bubble.long{font-size:10.5px}
+.bubble.abub{pointer-events:none}
+.bubble.greeting{background:#fffdf3;border-color:#5b4a2e;font-size:14px;padding:4px 11px}
+.bubble.greeting::after{background:#fffdf3;border-right-color:#5b4a2e;border-bottom-color:#5b4a2e}
+.bubble.chatter{background:#fffdf3;border-color:#3b2614}
 @keyframes pop{from{opacity:0;transform:translate(-50%,-88%) scale(.9)}to{opacity:1;transform:translate(-50%,-100%) scale(1)}}
 .tag{position:absolute;transform:translate(-50%,0);display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:3px;background:rgba(26,17,10,.84);border:1px solid rgba(255,222,166,.32);color:#fff3d6;font-size:10.5px;font-weight:800;white-space:nowrap;box-shadow:1px 1px 0 rgba(0,0,0,.4)}
 .tag i{width:5px;height:5px;border-radius:1px;display:block}
@@ -383,7 +386,7 @@ html.embed .rev-svg{display:none}
       <section class="office-card" aria-label="AI 오피스 장면">
         <div class="scene" id="scene">
           <div class="scene-stage" id="sceneStage">
-            <img class="scene-bg" id="sceneBg" src="/assets/office/mod-sky-bg.png?v=5" alt="" draggable="false">
+            <img class="scene-bg" id="sceneBg" src="/assets/office/mod-sky-bg.png?v=6" alt="" draggable="false">
             <div class="layers" id="layers"></div>
             <div class="bubbles" id="bubbles"></div>
             <div class="tags" id="tags"></div>
@@ -448,111 +451,116 @@ function setMsg(html) {
   m.innerHTML = html; m.hidden = false
 }
 
-// ── 장면(모듈형 독립 오브젝트 AI 오피스) — 1000×400 좌표 ──
-// 배경은 '빈 방 껍데기'(바닥·벽·창·현관문)뿐이고, 책상·의자·회의 테이블·소파·정수기·책장·화이트보드·자판기·화분은
+// ── 장면(게임개발스토리풍 나무 사무실 — 풀프레임 실내 + 모듈형 독립 오브젝트) ──
+// 배경은 '빈 나무 사무실 껍데기'(따뜻한 원목 마루·나무 벽·창문·에어컨·밖의 화단/건물·빨간 현관 매트·회의 러그)뿐이고,
+// 하얀 책상·CRT 모니터·회색 사무의자·사장 책상·회의 테이블·화이트보드·소파·캐릭터는
 // 모두 투명 PNG 낱개 오브젝트다. 방 크기 4단계(t1 3~4명 · t2 5~6명 · t3 7~8명 · t4 9~10명+)마다
 // 배치표(TIERS)에서 동적으로 배치하고, '바닥 접점 Y'(depth)로 캐릭터와 함께 z-index를 정렬한다(진짜 Y 깊이 정렬).
-// 캐릭터는 현관문으로 출근해 자기 책상으로 걸어가고, 퇴근하면 현관문으로 걸어 나가 자리가 비며,
-// 기다리는 동안 정수기·책장·소파 주변을 배회한다.
+// 뒷줄 좌석은 ↘(오른쪽 아래) 모니터를 바라보고(정면 스프라이트), 앞줄 좌석은 ↖(왼쪽 위) 모니터를 바라본다(뒷모습 스프라이트).
+// 캐릭터는 빨간 현관 매트(오른쪽 아래 입구)로 출근해 자기 책상으로 걸어가 앉고, 퇴근하면 입구로 걸어 나가 자리가 비며,
+// 기다리는 동안 소파·창가·러그 주변을 배회한다.
 const SCENE_URL = '/assets/office/'
-const ASSET_VER = '?v=5'   // 그림이 바뀌면 올린다 — 서버 캐시(24시간)·WebView가 새 그림을 바로 받게 함
+const ASSET_VER = '?v=6'   // 그림이 바뀌면 올린다 — 서버 캐시(24시간)·WebView가 새 그림을 바로 받게 함
 const assetUrl = (name) => SCENE_URL + name + ASSET_VER
 const modUrl = (name) => assetUrl('mod-' + name + '.png')
-const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung', 'muse', 'aside', 'orca', 'taekyeong'])
+const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung', 'taekyeong'])   // 그림이 없는 id는 kong으로 대체
 const spriteIdOf = (id) => SPRITE_IDS.has(id) ? id : 'kong'
-const charUrl = (id) => modUrl('char-' + spriteIdOf(id))
+const charUrl = (id) => modUrl('char-' + spriteIdOf(id))              // 서 있는/걷는 모습
+const charSitUrl = (id) => modUrl('char-' + spriteIdOf(id) + '-sit')  // 앉은 모습(허벅지·정강이·신발까지 전신)
 // 낱개 오브젝트 가로 크기(1000 좌표 기준 px) — 위치는 바닥 가운데 아래(닻) 좌표로 놓는다
 const OBJ_W = {
-  'room-shell': 1000, 'desk-back': 66, 'desk-front': 76, 'desk-boss': 92,
-  'chair-back': 24, 'chair-front-seat': 26, 'chair-front-back': 32, 'chair-boss': 25,
-  'prop-whiteboard': 50, 'prop-sofa-nw': 74, 'prop-sofa-se': 68, 'prop-vending': 27, 'prop-water': 23, 'prop-bookshelf': 30, 'prop-plant': 28,
-  'table': 100, 'fx-flame': 46, 'fx-bulb': 13, 'fx-spark': 9,
+  'room-shell': 1000, 'desk-back': 120, 'desk-front': 120, 'desk-boss': 122,
+  'chair-front': 37, 'chair-back': 37, 'chair-boss': 33,
+  'prop-whiteboard': 60, 'prop-sofa-nw': 98, 'table': 182,
+  'fx-flame-v6': 48, 'fx-bulb': 13, 'fx-spark': 9,
 }
 const BOSS = { id: 'taekyeong', name: '태경', role: '사장', color: '#4f7cff' }
 const MEMBER_STATUS_LABEL = { working: '작업 중', meeting: '회의 중', delivering: '결과 전달', presenting: '분배·발표', waiting: '대기', resting: '휴식', off_work: '퇴근' }
 const MEETING_CHATTER = ['여기 확인!', '수정 끝!', '좋아요~', '이거 어때요?', '좋아, 진행!']
+const WORK_CHATTER = ['흐—음....', '열일 중!', '아이디어!', '집중!', '거의 다 됐어요!']
+const GREETINGS = ['좋은아침~!', '출근했어요!', '안녕하세요~']
 const STATUS_ALIAS = { offline: 'off_work', away: 'off_work', offwork: 'off_work', 'off-work': 'off_work', out: 'off_work', '퇴근': 'off_work', '회의': 'meeting', '회의 중': 'meeting', idle: 'resting', sleep: 'resting', rest: 'resting', '휴식': 'resting' }
 const STATUSES_OK = new Set(['working', 'meeting', 'delivering', 'presenting', 'waiting', 'resting', 'off_work'])
 const normMemberStatus = (s) => { const k = String(s || '').trim(); return STATUS_ALIAS[k] || (STATUSES_OK.has(k) ? k : 'resting') }
-// 뒷모습 스프라이트(콩·귤콩·태콩·금콩)는 '앞줄' 책상(모니터 ↖)에, 정면 스프라이트(GPT·제미나이·쿵)는 '뒷줄' 책상(모니터 ↘)에 앉는다.
+// 뒷모습 스프라이트(콩·귤콩·태콩·금콩)는 '앞줄' 책상(모니터 ↖·캐릭터는 ↖를 바라봄)에, 정면 스프라이트(GPT·제미나이·쿵)는 '뒷줄' 책상(모니터 ↘)에 앉는다.
 const BACK_VIEW = new Set(['kong', 'gyulkong', 'taekong', 'geumkong'])
+const CHAR_H_SIT = 74, CHAR_H_STAND = 78
 
-// ── 아이소메트릭 바닥 좌표: 꼭짓점 T(위)→R(오른쪽)·L(왼쪽)→B(아래). (u,v) ∈ [0,1]² 이 바닥 전체 ──
-const FLOOR_T = [497, 72], FLOOR_R = [805, 228], FLOOR_L = [192, 228], FLOOR_B = [500, 384]
+// ── 나무 사무실 바닥(1000×400) — 껍데기 그림의 마루 네 꼭짓점 그대로. (u,v) ∈ [0,1]² 이 마루 전체 ──
+const FLOOR_T = [437.5, 81.25], FLOOR_R = [893.75, 262.5], FLOOR_L = [106.25, 215.6]
+const FLOOR_U = [FLOOR_R[0] - FLOOR_T[0], FLOOR_R[1] - FLOOR_T[1]]
+const FLOOR_V = [FLOOR_L[0] - FLOOR_T[0], FLOOR_L[1] - FLOOR_T[1]]
+const FLOOR_DET = FLOOR_U[0] * FLOOR_V[1] - FLOOR_V[0] * FLOOR_U[1]
 function uvToXY(u, v) {
-  return [FLOOR_T[0] + (FLOOR_R[0] - FLOOR_T[0]) * u + (FLOOR_L[0] - FLOOR_T[0]) * v, FLOOR_T[1] + (FLOOR_R[1] - FLOOR_T[1]) * u + (FLOOR_L[1] - FLOOR_T[1]) * v]
+  return [FLOOR_T[0] + FLOOR_U[0] * u + FLOOR_V[0] * v, FLOOR_T[1] + FLOOR_U[1] * u + FLOOR_V[1] * v]
 }
 function xyToUV(x, y) {
-  const s = (y - FLOOR_T[1]) / 156
-  const u = ((x - FLOOR_T[0]) + 305 * s) / 613
-  return [u, s - u]
+  const dx = x - FLOOR_T[0], dy = y - FLOOR_T[1]
+  return [(dx * FLOOR_V[1] - FLOOR_V[0] * dy) / FLOOR_DET, (FLOOR_U[0] * dy - FLOOR_U[1] * dx) / FLOOR_DET]
 }
-// 책상 섬: 뒷줄(정면 스프라이트) 좌석을 기준으로 열 옆으로 SEAT_A(−72.5,+36, 왼쪽 아래), 뒷줄→앞줄 SEAT_B(+84,+42, 오른쪽 아래)
-const SEAT_A = [-72.5, 36], SEAT_B = [84, 42]
-const ISLE_A = [481, 190], ISLE_B = [682, 179]
-function isleSeats(base, cols) {
+// 책상 섬: 뒤줄(정면 ↘) ↔ 앞줄(뒷모습 ↖) 이 등 맞댄 한 줄. 열은 v축(↙) 방향으로 옆으로 붙는다.
+const ISLE_BASE = [630, 200]            // 뒤줄 0번 좌석 (1000×400 화면 좌표)
+const COL_STEP = [-64, 26], COL_STEP_T4 = [-56, 23]
+const ROW_STEP = [122, 49]              // 뒤줄 좌석 → 앞줄 좌석 (u축 ↘)
+const DESK_HALF = [30, 12]              // 좌석 → 책상 중심(뒤줄 +, 앞줄 −)
+function islandSeats(cols, step) {
   const out = []
   for (const c of cols) {
-    const bx = base[0] + c * SEAT_A[0], by = base[1] + c * SEAT_A[1]
+    const bx = ISLE_BASE[0] + c * step[0], by = ISLE_BASE[1] + c * step[1]
     out.push({ kind: 'back', x: bx, y: by })
-    out.push({ kind: 'front', x: bx + SEAT_B[0], y: by + SEAT_B[1] })
+    out.push({ kind: 'front', x: bx + ROW_STEP[0], y: by + ROW_STEP[1] })
   }
   return out
 }
-const BOSS_SEAT = { kind: 'boss', x: 579, y: 78 }
-const TABLE = [580, 312]
-const MEET_FAR = [{ kind: 'meet', x: 545, y: 266 }, { kind: 'meet', x: 571, y: 258 }]      // 테이블 뒤 — 정면 스프라이트
-const MEET_NEAR = [{ kind: 'meet', x: 590, y: 297 }, { kind: 'meet', x: 620, y: 312 }]     // 테이블 앞 — 뒷모습 스프라이트
-const SOFA = [480, 340]
-const SOFA_SEATS = [{ kind: 'sofa', x: 465, y: 336 }, { kind: 'sofa', x: 497, y: 344 }]
-const BOARD_SPOT = { kind: 'board', x: 468, y: 146 }    // 화이트보드 앞 발표 자리
-const DOOR = { x: 230, y: 236 }                         // 현관문 앞 바닥(출퇴근 지점)
+const BOSS_SEAT = { kind: 'boss', x: 520, y: 146 }
+const WHITEBOARD_PROP = { a: 'prop-whiteboard', x: 222, y: 188, d: 188 }
+const TABLE_PROP = { a: 'table', x: 348, y: 200, d: 178 }
+const SOFA = [834, 276]
+const SOFA_PROP = { a: 'prop-sofa-nw', x: SOFA[0], y: SOFA[1], d: SOFA[1] - 6 }
+const SOFA_SEATS = [{ kind: 'sofa', x: 832, y: 282 }, { kind: 'sofa', x: 864, y: 288 }]
+const MEET_FAR = [{ kind: 'meetfar', x: 353, y: 127 }, { kind: 'meetfar', x: 267, y: 164 }]      // 테이블 뒤 — 정면 스프라이트
+const MEET_NEAR = [{ kind: 'meetnear', x: 431, y: 157 }, { kind: 'meetnear', x: 343, y: 193 }]   // 테이블 앞 — 뒷모습 스프라이트
+const MEET_CHAR_DEPTH = 28              // 회의 앞쪽 좌석은 테이블(184)보다 z가 커야 앞에 그려진다
+const BOARD_SPOT = { kind: 'board', x: 268, y: 210 }   // 화이트보드 앞 발표 자리
+const DOOR = { x: 692, y: 350 }         // 빨간 현관 매트 입구 앞(출퇴근 지점)
 // 소품 배치 — 벽·바닥 가장자리를 따라. 모두 독립 오브젝트라 여기서 자유롭게 옮길 수 있다
-const PROPS = [
-  { a: 'prop-whiteboard', x: 457, y: 96 },
-  { a: 'prop-bookshelf', x: 626, y: 137 },
-  { a: 'prop-vending', x: 339, y: 151 },
-  { a: 'prop-water', x: 658, y: 153 },
-  { a: 'prop-plant', x: 296, y: 175 },
-  { a: 'prop-plant', x: 255, y: 196 },
-  { a: 'prop-sofa-nw', x: SOFA[0], y: SOFA[1] },
-  { a: 'table', x: TABLE[0], y: TABLE[1] },
-]
+const PROPS = [WHITEBOARD_PROP, SOFA_PROP, TABLE_PROP]
 // 방 크기 4단계 배치표 — 책상 섬의 열 수가 다르다 (t1 4석 · t2 6석 · t3 8석 · t4 10석)
 const TIERS = {
-  t1: { key: 't1', label: '소형 스튜디오', range: '3–4명', colsA: [0, 1], colsB: [] },
-  t2: { key: 't2', label: '중소형 오피스', range: '5–6명', colsA: [0, 1], colsB: [0] },
-  t3: { key: 't3', label: '중형 오피스', range: '7–8명', colsA: [0, 1], colsB: [0, 1] },
-  t4: { key: 't4', label: '대형 본사', range: '9–10명', colsA: [0, 1, 2], colsB: [0, 1] },
+  t1: { key: 't1', label: '소형 스튜디오', range: '3–4명', colsA: [0, 1], colStep: COL_STEP },
+  t2: { key: 't2', label: '중소형 오피스', range: '5–6명', colsA: [0, 1, 2], colStep: COL_STEP },
+  t3: { key: 't3', label: '중형 오피스', range: '7–8명', colsA: [0, 1, 2, 3], colStep: COL_STEP },
+  t4: { key: 't4', label: '대형 본사', range: '9–10명', colsA: [0, 1, 2, 3, 4], colStep: COL_STEP_T4 },
 }
-const tierSeats = (t) => [...isleSeats(ISLE_A, t.colsA), ...isleSeats(ISLE_B, t.colsB)]
-// 대기·배회 장소(정수기·책장·창가·소파·화분·자판기·로비…) — 맨 가까운 빈 바닥 칸으로 스냅해서 쓴다
+const tierSeats = (t) => islandSeats(t.colsA, t.colStep)
+// 대기·배회 장소 — 맨 가까운 빈 바닥 칸으로 스냅해서 쓴다
 const POIS = [
-  { k: 'water', x: 636, y: 182 }, { k: 'bookshelf', x: 606, y: 170 }, { k: 'window', x: 722, y: 214 },
-  { k: 'sofa', x: 500, y: 360 }, { k: 'plant', x: 300, y: 208 }, { k: 'lobby', x: 330, y: 244 },
-  { k: 'vending', x: 372, y: 186 }, { k: 'table', x: 548, y: 262 }, { k: 'door', x: 264, y: 248 },
-  { k: 'center', x: 590, y: 236 },
+  { k: 'window', x: 812, y: 250 }, { k: 'center', x: 500, y: 322 }, { k: 'lobby', x: 660, y: 318 },
+  { k: 'left', x: 254, y: 258 }, { k: 'table', x: 438, y: 232 }, { k: 'wall', x: 636, y: 176 },
+  { k: 'front', x: 566, y: 356 }, { k: 'board', x: 300, y: 228 }, { k: 'right', x: 700, y: 300 },
 ]
-// 좌석별 가구 파츠(책상·의자)와 깊이 오프셋 — 좌석 발밑 좌표(x,y) 하나로 책상·의자·캐릭터가 조립된다
-const SEAT_CHAR_DEPTH = { boss: 0.7, back: 0.3, front: 0.22 }
+// 좌석별 가구 파츠(책상·의자) — 좌석 발밑 좌표(x,y) 하나로 책상·의자·캐릭터가 조립된다
 function seatParts(seat) {
   const { x, y, kind } = seat
   if (kind === 'boss') return [
-    { a: 'chair-boss', x: x + 2, y: y + 2, d: y - 1.8 },
-    { a: 'desk-boss', x: x - 19, y: y + 58, d: y + 3.2 },
+    { a: 'chair-boss', x: x, y: y - 2, d: y - 5 },
+    { a: 'desk-boss', x: x - 18, y: y + 62, d: y + 62 },
   ]
   if (kind === 'back') return [
-    { a: 'chair-back', x: x - 12, y: y + 8, d: y - 2.5, flip: true },
-    { a: 'desk-back', x: x + 38, y: y + 34, d: y + 2.5 },
+    { a: 'chair-front', x: x, y: y, d: y - 3 },
+    { a: 'desk-back', x: x + DESK_HALF[0], y: y + DESK_HALF[1], d: y + DESK_HALF[1] },
   ]
   return [
-    { a: 'desk-front', x: x - 27, y: y + 8, d: y - 15.28 },
-    { a: 'chair-front-seat', x: x, y: y + 6, d: y - 2.5 },
-    { a: 'chair-front-back', x: x + 2, y: y + 2, d: y + 2.0 },
+    { a: 'desk-front', x: x - DESK_HALF[0], y: y - DESK_HALF[1], d: y - DESK_HALF[1] },
+    { a: 'chair-back', x: x + 2, y: y + 6, d: y + 6 },
   ]
 }
-const OBJ_DEPTH_BIAS = { 'table': -22, 'prop-sofa-nw': -8, 'prop-sofa-se': -8 }
-function objDepth(o) { return o.d != null ? o.d : o.y + (OBJ_DEPTH_BIAS[o.a] || 0) }
+function objDepth(o) { return o.d != null ? o.d : o.y }
+function seatCharDepth(slot) {
+  if (!slot) return 0
+  if (slot.kind === 'meetnear') return slot.y + MEET_CHAR_DEPTH
+  return slot.y
+}
 
 function officePeopleCount(view) {
   const p = view?.room?.people
@@ -572,7 +580,7 @@ function officeTierKey(view) {
   return n <= 4 ? 't1' : n <= 6 ? 't2' : n <= 8 ? 't3' : 't4'
 }
 
-// ── 바닥 통행 그리드(장애물 회피 A*, 칸 BFS + 시야 트인 구간 건너뛰기) ──
+// ── 바닥 통행 그리드(장애물 회피 BFS, 칸 BFS + 시야 트인 구간 건너뛰기) ──
 const NAV_N = 28, NAV_LO = 0.04, NAV_SPAN = 0.92
 function makeNav(blockers) {
   const n = NAV_N, free = new Uint8Array((n + 1) * (n + 1))
@@ -658,7 +666,6 @@ function navPath(nav, from, to) {
 // ── 캐릭터 연출 상태 ──
 const ACTOR_PREV = new Map()   // id → { x, y, st, mode, vis } — 다음 렌더에서 이어 걷기·출퇴근 판정에 쓴다
 const QUOTA_OUT = new Set()    // 한도 소진으로 퇴근한 멤버 이름(loadQuotas가 채운다)
-const DELIVER_QUEUE = []
 let AMB_T = []
 let NAV = null, POI_NODES = []
 function clearAmbient() { for (const t of AMB_T) clearTimeout(t); AMB_T = [] }
@@ -674,12 +681,14 @@ function actorHtml(a) {
   if (a.mode === 'sleep') cls.push('sleeping')
   if (a.walk) cls.push('walking')
   if (a.boss) cls.push('boss')
-  if (a.hot) cls.push('hot')
+  if (a.hot && !a.walk) cls.push('hot')
   if (a.flip) cls.push('flip')
+  const h = a.seated && !a.walk ? CHAR_H_SIT : CHAR_H_STAND
   const workfx = (a.st === 'working' && a.seated && !a.boss) ? '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>' : ''
   const zzz = a.mode === 'sleep' ? '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>' : ''
-  const fx = a.hot ? `<span class="aura" aria-hidden="true"></span><img class="fx-flame" src="${modUrl('fx-flame')}" alt="" draggable="false"><img class="fx-bulb" src="${modUrl('fx-bulb')}" alt="" draggable="false"><img class="fx-spark" src="${modUrl('fx-spark')}" alt="" draggable="false">` : ''
-  return `<div class="${cls.join(' ')}" data-mid="${esc(a.m.id)}" style="left:${px(a.x)};top:${py(a.y)};height:12%;z-index:${zOf(a.d)}">${fx}${workfx}<span class="shd" aria-hidden="true"></span><div class="bob"><img src="${charUrl(a.m.id)}" alt="" draggable="false"></div>${zzz}</div>`
+  const fx = a.hot ? `<img class="fx-flame" src="${modUrl('fx-flame-v6')}" alt="" draggable="false"><img class="fx-bulb" src="${modUrl('fx-bulb')}" alt="" draggable="false"><img class="fx-spark" src="${modUrl('fx-spark')}" alt="" draggable="false">` : ''
+  const src = (a.seated && !a.walk) ? charSitUrl(a.m.id) : charUrl(a.m.id)
+  return `<div class="${cls.join(' ')}" data-mid="${esc(a.m.id)}" style="left:${px(a.x)};top:${py(a.y)};height:${(h / 4).toFixed(2)}%;z-index:${zOf(a.d)}">${fx}${workfx}<span class="shd" aria-hidden="true"></span><div class="bob"><img src="${src}" alt="" draggable="false"></div>${zzz}</div>`
 }
 function objHtml(o) {
   return `<img class="obj${o.flip ? ' flip' : ''}" src="${modUrl(o.a)}" alt="" draggable="false" style="left:${px(o.x)};top:${py(o.y)};width:${OBJ_W[o.a] / 10}%;z-index:${zOf(objDepth(o))}">`
@@ -691,31 +700,47 @@ function awayHtml(o) {
 function tagHtml(m, st, x, y, isBoss) {
   const why = !isBoss && m.reason === 'idle_8h' ? ' · 8시간 이상 미활동' : ''
   const label = `${m.name} · ${isBoss ? '사장' : (MEMBER_STATUS_LABEL[st] || st)}${m.task ? ' · ' + m.task : ''}${why}`
-  const tx = Math.max(26, Math.min(974, x)), ty = Math.min(384, y)
+  const tx = Math.max(26, Math.min(974, x)), ty = Math.min(392, y)
   return `<span class="tag ${esc(st)}${isBoss ? ' boss' : ''}" data-mid="${esc(m.id)}" style="left:${px(tx)};top:${py(ty)}" title="${esc(label)}"><i style="background:${esc(m.color || '#6ea8fe')}"></i>${esc(m.name)}</span>`
 }
 function bubbleHtml(m, text, st, x, y, h) {
   if (!text) return ''
   const long = [...text].length > 24 ? ' long' : ''
-  const bx = Math.max(74, Math.min(926, x)), by = Math.max(30, y - h * 4 - 5)
+  const bx = Math.max(74, Math.min(926, x)), by = Math.max(28, y - (h || CHAR_H_SIT) - 4)
   const bulb = st === 'delivering' ? `<img class="bulb" src="${modUrl('fx-bulb')}" alt="" draggable="false">` : ''
   return `<div class="bubble${long}" data-mid="${esc(m.id)}" style="left:${px(bx)};top:${py(by)}">${bulb}${esc(text)}</div>`
+}
+// 걷는 캐릭터를 따라다니는 임시 말풍선(출근 인사 등) — #bubbles 레이어에 띄우고 배우 위치를 매 프레임 따라간다
+function followBubble(bub, id) {
+  const stage = $('#sceneStage')
+  const tick = () => {
+    if (!bub.isConnected) return
+    const el = actorEl(id)
+    if (!el) { bub.remove(); return }
+    const sr = stage.getBoundingClientRect(), ar = el.getBoundingClientRect()
+    if (sr.width > 0) {
+      const cx = ((ar.left + ar.width / 2) - sr.left) / sr.width * 1000
+      const top = (ar.top - sr.top) / sr.height * 400
+      bub.style.left = px(cx); bub.style.top = py(Math.max(26, top - 2))
+    }
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
 }
 
 function sceneBlockers(props, seats) {
   const B = []
   for (const p of props) {
-    if (p.a === 'table') B.push({ cx: p.x - 2, cy: p.y - 28, rx: 50, ry: 30 })
-    else if (p.a.startsWith('prop-sofa')) B.push({ cx: p.x, cy: p.y - 26, rx: 38, ry: 28 })
-    else if (p.a === 'prop-plant') B.push({ cx: p.x, cy: p.y - 8, rx: 13, ry: 9 })
-    else B.push({ cx: p.x, cy: p.y - 12, rx: 18, ry: 13 })
+    if (p.a === 'table') B.push({ cx: p.x - 6, cy: p.y - 34, rx: 78, ry: 34 })
+    else if (p.a.startsWith('prop-sofa')) B.push({ cx: p.x, cy: p.y - 26, rx: 48, ry: 28 })
+    else B.push({ cx: p.x, cy: p.y - 22, rx: 26, ry: 16 })
   }
   for (const s of seats) {
-    if (s.kind === 'boss') B.push({ cx: s.x, cy: s.y - 6, rx: 20, ry: 12 }, { cx: s.x - 19, cy: s.y + 26, rx: 46, ry: 30 })
-    else if (s.kind === 'back') B.push({ cx: s.x + 4, cy: s.y + 6, rx: 24, ry: 14 }, { cx: s.x + 38, cy: s.y + 14, rx: 34, ry: 22 })
-    else B.push({ cx: s.x - 8, cy: s.y + 2, rx: 34, ry: 20 }, { cx: s.x, cy: s.y - 6, rx: 16, ry: 10 })
+    if (s.kind === 'boss') B.push({ cx: s.x, cy: s.y - 4, rx: 20, ry: 12 }, { cx: s.x - 18, cy: s.y + 32, rx: 52, ry: 32 })
+    else if (s.kind === 'back') B.push({ cx: s.x, cy: s.y - 4, rx: 20, ry: 12 }, { cx: s.x + DESK_HALF[0], cy: s.y + 4, rx: 46, ry: 26 })
+    else B.push({ cx: s.x, cy: s.y - 6, rx: 26, ry: 15 }, { cx: s.x - DESK_HALF[0], cy: s.y - 14, rx: 46, ry: 26 })
   }
-  for (const s of [...MEET_FAR, ...MEET_NEAR, ...SOFA_SEATS]) B.push({ cx: s.x, cy: s.y - 6, rx: 16, ry: 10 })
+  for (const s of [...MEET_FAR, ...MEET_NEAR]) B.push({ cx: s.x, cy: s.y - 6, rx: 20, ry: 12 })
   return B
 }
 
@@ -783,15 +808,14 @@ function renderScene() {
         if (!slot) slot = idleSpot(idx)
         plan[idx] = { mode: slot.kind === 'idle' ? 'idle' : 'sit', slot }
       } else if (st === 'presenting') {
-        let slot = h && !used.has(seatKey(h)) ? null : null
-        slot = takeFrom([BOARD_SPOT])
+        let slot = takeFrom([BOARD_SPOT])
         if (!slot) slot = takeFrom(isBack ? MEET_NEAR : MEET_FAR)
         if (!slot) slot = idleSpot(idx)
-        plan[idx] = { mode: slot.kind === 'meet' ? 'sit' : 'idle', slot }
+        plan[idx] = { mode: slot.kind === 'meetfar' || slot.kind === 'meetnear' ? 'sit' : 'idle', slot }
       } else if (st === 'meeting') {
         let slot = takeFrom(isBack ? MEET_NEAR : MEET_FAR)
         if (!slot) slot = idleSpot(idx)
-        plan[idx] = { mode: slot.kind === 'meet' ? 'sit' : 'idle', slot }
+        plan[idx] = { mode: (slot.kind === 'meetfar' || slot.kind === 'meetnear') ? 'sit' : 'idle', slot }
       } else if (st === 'resting') {
         let slot = null, sofa = false
         if (!isBack) { const sf = takeFrom(SOFA_SEATS); if (sf) { slot = sf; sofa = true } }
@@ -811,17 +835,17 @@ function renderScene() {
   layers.push(objHtml({ a: 'room-shell', x: 500, y: 400, d: 0 }))
   for (const part of seatParts(BOSS_SEAT)) layers.push(objHtml(part))
   for (const s of seats) for (const part of seatParts(s)) layers.push(objHtml(part))
-  // 회의 테이블 의자 — 뒤(정면 스프라이트) 좌석엔 등받이 의자, 앞(뒷모습) 좌석엔 좌판+등받이 의자
-  for (const s of MEET_FAR) layers.push(objHtml({ a: 'chair-back', x: s.x - 12, y: s.y + 8, d: s.y - 2.5, flip: true }))
-  for (const s of MEET_NEAR) layers.push(objHtml({ a: 'chair-front-seat', x: s.x, y: s.y + 6, d: s.y - 2.5 }), objHtml({ a: 'chair-front-back', x: s.x + 2, y: s.y + 2, d: s.y + 2.0 }))
+  // 회의 테이블 의자 — 뒤(정면 스프라이트) 좌석엔 앞면 의자, 앞(뒷모습) 좌석엔 등받이 의자
+  for (const s of MEET_FAR) layers.push(objHtml({ a: 'chair-front', x: s.x, y: s.y, d: s.y - 3 }))
+  for (const s of MEET_NEAR) layers.push(objHtml({ a: 'chair-back', x: s.x + 2, y: s.y + 6, d: s.y + 30 }))
   for (const p of props) layers.push(objHtml(p))
 
   // 4) 캐릭터 — 상태별 좌석·출퇴근·걷기
   const entries = [], bubbles = [], tags = [], away = []
   // 대표 사장 태경 — 항상 대표 책상에 상주(출퇴근·픽업 대상 아님)
-  entries.push({ m: BOSS, st: 'working', mode: 'sit', boss: true, hot: false, seated: true, walk: false, fromDoor: false, flip: false, x: BOSS_SEAT.x, y: BOSS_SEAT.y, d: BOSS_SEAT.y + SEAT_CHAR_DEPTH.boss, target: { x: BOSS_SEAT.x, y: BOSS_SEAT.y, d: BOSS_SEAT.y + SEAT_CHAR_DEPTH.boss } })
+  entries.push({ m: BOSS, st: 'working', mode: 'sit', boss: true, hot: false, seated: true, walk: false, fromDoor: false, flip: false, x: BOSS_SEAT.x, y: BOSS_SEAT.y, d: BOSS_SEAT.y, target: { x: BOSS_SEAT.x, y: BOSS_SEAT.y, d: BOSS_SEAT.y } })
   ACTOR_PREV.set('taekyeong', { x: BOSS_SEAT.x, y: BOSS_SEAT.y, st: 'working', mode: 'sit', vis: true })
-  tags.push(tagHtml(BOSS, 'working', BOSS_SEAT.x, BOSS_SEAT.y + 20, true))
+  tags.push(tagHtml(BOSS, 'working', BOSS_SEAT.x, BOSS_SEAT.y + 22, true))
 
   members.forEach((m, idx) => {
     const st = states[idx], pl = plan[idx], id = String(m.id)
@@ -829,7 +853,7 @@ function renderScene() {
     const prevVis = !!(prev && prev.vis)
     if (st === 'off_work') {
       const h = home.get(id)
-      if (h) away.push(awayHtml({ m, x: h.x, y: h.y + 16 }))
+      if (h) away.push(awayHtml({ m, x: h.x, y: h.y + 6 }))
       if (prevVis) {
         entries.push({ m, st, mode: 'away', out: true, walk: true, fromDoor: false, seated: false, hot: false, flip: false, x: prev.x, y: prev.y, d: prev.y, target: { x: DOOR.x, y: DOOR.y, d: DOOR.y } })
       } else {
@@ -842,25 +866,27 @@ function renderScene() {
     if (st === 'waiting' && prevVis && prev.st === 'waiting') slot = { kind: 'idle', x: prev.x, y: prev.y }
     if (st === 'delivering') slot = (prevVis && prev.st === 'delivering') ? { kind: 'walk', x: prev.x, y: prev.y } : { kind: 'walk', ...(POI_NODES[idx % Math.max(1, POI_NODES.length)] || DOOR) }
     const seated = mode === 'sit' || mode === 'sleep'
-    const d = seated ? slot.y + (slot.kind === 'boss' ? SEAT_CHAR_DEPTH.boss : slot.kind === 'back' ? SEAT_CHAR_DEPTH.back : slot.kind === 'front' ? SEAT_CHAR_DEPTH.front : 0.3) : slot.y
+    const d = seated ? seatCharDepth(slot) : slot.y
     let walk = false, fromDoor = false, sx = slot.x, sy = slot.y
     if (!prevVis) { walk = true; fromDoor = true; sx = DOOR.x; sy = DOOR.y }
     else if (Math.hypot(prev.x - slot.x, prev.y - slot.y) > 1.5) { walk = true; sx = prev.x; sy = prev.y }
     if (st === 'delivering' && prevVis && prev.st === 'delivering') walk = false
-    const hot = st === 'working' && seated && !!(String(m.task || '').trim() || String(m.speech || '').trim())
+    const hot = st === 'working' && seated
     const e = { m, st, mode, boss: false, hot, seated, walk, fromDoor, sofa: !!pl.sofa, flip: false, x: sx, y: sy, d: walk ? sy : d, target: { x: slot.x, y: slot.y, d } }
     entries.push(e)
     if (!walk) ACTOR_PREV.set(id, { x: slot.x, y: slot.y, st, mode, vis: true })
 
-    // 이름표 — 앉은 캐릭터는 발밑, 선 캐릭터는 조금 아래
-    if (slot.kind !== 'walk') tags.push(tagHtml(m, st, slot.x, slot.y + (seated ? 3 : 6), false))
+    // 이름표 — 앉은 캐릭터는 발밑, 선 캐릭터는 조금 아래(뒷줄·회의 앞줄은 책상 앞면을 가리지 않게 더 아래)
+    const tagDy = seated ? ((slot.kind === 'back' || slot.kind === 'meetfar') ? 30 : 8) : 8
+    e.tagDy = tagDy
+    if (slot.kind !== 'walk') tags.push(tagHtml(m, st, slot.x, slot.y + tagDy, false))
 
     // 말풍선: 회의 잡담 · 전달/발표 · 작업 중 한마디
     let speech = ''
     if (st === 'meeting' || st === 'presenting') speech = String(m.speech || '').trim() || MEETING_CHATTER[idx % MEETING_CHATTER.length]
     else if (st === 'delivering') speech = String(m.speech || '').trim() || '완료!'
     else if (st === 'waiting' || st === 'working') speech = String(m.speech || '').trim()
-    if (speech) bubbles.push(bubbleHtml(m, speech, st, slot.x, slot.y, seated ? 12 : 12))
+    if (speech) bubbles.push(bubbleHtml(m, speech, st, slot.x, slot.y, seated ? CHAR_H_SIT : CHAR_H_STAND))
   })
 
   const actorHtmls = entries.map((e) => actorHtml(e))
@@ -889,17 +915,20 @@ function applySceneTier(tier) {
 }
 
 // ── 걸어가기·출퇴근·배회·회의 잡담 ──
-const WALK_SPEED = 78   // 1000 좌표 px/초
+const WALK_SPEED = 90   // 1000 좌표 px/초
 function actorEl(id) { return document.querySelector(`#layers .actor[data-mid="${id}"]`) }
-function syncOverlay(id, x, y, seated, ms) {
+function syncOverlay(id, x, y, seated, ms, tagDy) {
   const tr = ms ? `left ${ms}ms linear, top ${ms}ms linear` : ''
   const tag = document.querySelector(`#tags .tag[data-mid="${id}"]`)
-  if (tag) { tag.style.transition = tr; tag.style.left = px(x); tag.style.top = py(y + (seated ? 3 : 6)) }
+  if (tag) { tag.style.transition = tr; tag.style.left = px(x); tag.style.top = py(y + (tagDy != null ? tagDy : (seated ? 8 : 8))) }
   const bub = document.querySelector(`#bubbles .bubble[data-mid="${id}"]`)
-  if (bub) { bub.style.transition = tr; bub.style.left = px(Math.max(74, Math.min(926, x))); bub.style.top = py(Math.max(30, y - 53)) }
+  if (bub) { bub.style.transition = tr; bub.style.left = px(Math.max(74, Math.min(926, x))); bub.style.top = py(Math.max(28, y - CHAR_H_STAND - 4)) }
 }
 function walkSeq(el, id, pts, opts = {}) {
   if (!pts || pts.length < 2) { opts.onDone && opts.onDone(); return }
+  // 걷기 시작하면 서 있는(걷는) 스프라이트로 바꾼다
+  const img = el.querySelector('.bob img')
+  if (img && !el.classList.contains('walking')) { img.src = charUrl(id); el.style.height = (CHAR_H_STAND / 4).toFixed(2) + '%' }
   let i = 0
   const step = () => {
     if (i >= pts.length - 1) { el.style.transition = ''; opts.onDone && opts.onDone(); return }
@@ -907,7 +936,7 @@ function walkSeq(el, id, pts, opts = {}) {
     const d = Math.hypot(b.x - a.x, b.y - a.y)
     const ms = Math.max(120, Math.round((d / WALK_SPEED) * 1000))
     if (Math.abs(b.x - a.x) > 1.5) el.classList.toggle('flip', b.x < a.x)
-    el.classList.add('walking'); el.classList.remove('seated', 'sleeping')
+    el.classList.add('walking'); el.classList.remove('seated', 'sleeping', 'hot')
     el.style.transition = `left ${ms}ms linear, top ${ms}ms linear`
     el.style.left = px(b.x); el.style.top = py(b.y)
     el.style.zIndex = zOf(b.y + (opts.zBias || 0))
@@ -922,9 +951,19 @@ function arrive(e, el) {
   el.classList.remove('walking')
   el.classList.toggle('seated', e.seated)
   el.classList.toggle('sleeping', e.mode === 'sleep')
+  el.classList.toggle('hot', !!e.hot)
   el.classList.remove('flip')
+  if (e.seated) {
+    const img = el.querySelector('.bob img')
+    if (img) img.src = charSitUrl(e.m.id)
+    el.style.height = (CHAR_H_SIT / 4).toFixed(2) + '%'
+  } else {
+    el.style.height = (CHAR_H_STAND / 4).toFixed(2) + '%'
+  }
   el.style.left = px(e.target.x); el.style.top = py(e.target.y); el.style.zIndex = zOf(e.target.d)
-  syncOverlay(id, e.target.x, e.target.y, e.seated, 0)
+  syncOverlay(id, e.target.x, e.target.y, e.seated, 0, e.tagDy)
+  const stale = document.querySelector(`#bubbles .bubble.abub[data-follow="${id}"]`)
+  if (stale) stale.remove()
   if (e.st === 'working' && e.seated && !e.boss && !el.querySelector('.workfx')) el.insertAdjacentHTML('afterbegin', '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>')
   if (e.mode === 'sleep' && !el.querySelector('.zzz')) el.insertAdjacentHTML('beforeend', '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>')
   ACTOR_PREV.set(id, { x: e.target.x, y: e.target.y, st: e.st, mode: e.mode, vis: true })
@@ -974,7 +1013,7 @@ function startAmbient(entries) {
     const id = String(e.m.id), el = actorEl(id)
     if (!el) continue
     if (e.out) {
-      // 퇴근 — 현관문으로 걸어 나가 사라진다(자리 비움)
+      // 퇴근 — 빨간 현관 매트 입구로 걸어 나가 사라진다(자리 비움)
       const path = navPath(NAV, { x: e.x, y: e.y }, DOOR)
       amb(() => walkSeq(el, id, path, {
         onDone: () => {
@@ -992,6 +1031,48 @@ function startAmbient(entries) {
     } else {
       arrive(e, el)
     }
+  }
+  // 출근 인사 — 빨간 현관 매트로 걸어 들어오는 멤버에게 한 명씩 짧은 픽셀 말풍선을 띄운다
+  const greeters = entries.filter((e) => e.fromDoor && !e.boss)
+  if (greeters.length) {
+    let gi = 0
+    const nextGreet = () => {
+      if (gi >= greeters.length) return
+      const e = greeters[gi], id = String(e.m.id), el = actorEl(id)
+      const text = GREETINGS[gi % GREETINGS.length]; gi++
+      if (el && el.isConnected) {
+        const bub = document.createElement('div')
+        bub.className = 'bubble abub greeting'
+        bub.dataset.follow = id
+        bub.textContent = text
+        $('#bubbles').appendChild(bub)
+        followBubble(bub, id)
+        amb(() => bub.remove(), 820)
+      }
+      amb(nextGreet, 920)
+    }
+    amb(nextGreet, 500)
+  }
+  // 작업 중 잡담 — 열일하는 멤버 한 명씩 가끔 짧은 픽셀 말풍선('흐—음....', '열일 중!', '아이디어!' …)을 띄운다
+  const workers = entries.filter((e) => e.st === 'working' && e.seated && !e.boss && !String(e.m.speech || '').trim())
+  if (workers.length) {
+    let ci = 0
+    const chatLoop = () => {
+      const e = workers[ci % workers.length], id = String(e.m.id); ci++
+      const wel = actorEl(id)
+      if (wel && !wel.classList.contains('walking') && !document.querySelector(`#bubbles .bubble[data-mid="${id}"]`)) {
+        const bub = document.createElement('div')
+        bub.className = 'bubble abub chatter'
+        bub.dataset.mid = id
+        bub.textContent = WORK_CHATTER[ci % WORK_CHATTER.length]
+        bub.style.left = px(Math.max(74, Math.min(926, e.target.x)))
+        bub.style.top = py(Math.max(28, e.target.y - CHAR_H_SIT - 4))
+        $('#bubbles').appendChild(bub)
+        amb(() => bub.remove(), 2400)
+      }
+      amb(chatLoop, 3200 + Math.floor(Math.random() * 1200))
+    }
+    amb(chatLoop, 1500)
   }
   // 회의 중 — 짧은 한국어 잡담 말풍선을 하나씩 바꿔 말한다
   const meetingEntries = entries.filter((e) => e.st === 'meeting' || e.st === 'presenting')
@@ -1012,7 +1093,6 @@ function startAmbient(entries) {
     amb(function loop() { rotate(); amb(loop, 3400) }, 3400)
   }
 }
-
 // ── 파이프라인 ────────────────────────────────────────────────────────
 const STATUS_LABEL = { pending: '대기', in_progress: '진행 중', done: '완료', revision: '수정 중' }
 const SUB_LABEL = { design: '설계', build: '제작', test: '시험' }
