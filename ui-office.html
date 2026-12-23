@@ -879,7 +879,9 @@ function renderScene() {
     // 이름표 — 앉은 캐릭터는 발밑, 선 캐릭터는 조금 아래(뒷줄·회의 앞줄은 책상 앞면을 가리지 않게 더 아래)
     const tagDy = seated ? ((slot.kind === 'back' || slot.kind === 'meetfar') ? 30 : 8) : 8
     e.tagDy = tagDy
-    if (slot.kind !== 'walk') tags.push(tagHtml(m, st, slot.x, slot.y + tagDy, false))
+    // 출입구로 걸어 들어오는 중에는 이름표를 미뤄 입구에 겹치지 않게 한다(도착하면 arrive에서 붙임)
+    e.tagData = { m, st, x: slot.x, y: slot.y + tagDy }
+    if (slot.kind !== 'walk' && !(walk && fromDoor)) tags.push(tagHtml(m, st, slot.x, slot.y + tagDy, false))
 
     // 말풍선: 회의 잡담 · 전달/발표 · 작업 중 한마디
     let speech = ''
@@ -964,6 +966,7 @@ function arrive(e, el) {
   syncOverlay(id, e.target.x, e.target.y, e.seated, 0, e.tagDy)
   const stale = document.querySelector(`#bubbles .bubble.abub[data-follow="${id}"]`)
   if (stale) stale.remove()
+  if (e.tagData && !document.querySelector(`#tags .tag[data-mid="${id}"]`)) $('#tags').insertAdjacentHTML('beforeend', tagHtml(e.tagData.m, e.tagData.st, e.tagData.x, e.tagData.y, false))
   if (e.st === 'working' && e.seated && !e.boss && !el.querySelector('.workfx')) el.insertAdjacentHTML('afterbegin', '<span class="workfx" aria-hidden="true"><i></i><i></i><i></i></span>')
   if (e.mode === 'sleep' && !el.querySelector('.zzz')) el.insertAdjacentHTML('beforeend', '<span class="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>')
   ACTOR_PREV.set(id, { x: e.target.x, y: e.target.y, st: e.st, mode: e.mode, vis: true })
