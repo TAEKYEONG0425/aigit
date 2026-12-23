@@ -460,7 +460,7 @@ function setMsg(html) {
 // 캐릭터는 빨간 현관 매트(오른쪽 아래 입구)로 출근해 자기 책상으로 걸어가 앉고, 퇴근하면 입구로 걸어 나가 자리가 비며,
 // 기다리는 동안 소파·창가·러그 주변을 배회한다.
 const SCENE_URL = '/assets/office/'
-const ASSET_VER = '?v=6'   // 그림이 바뀌면 올린다 — 서버 캐시(24시간)·WebView가 새 그림을 바로 받게 함
+const ASSET_VER = '?v=7'   // 그림이 바뀌면 올린다 — 서버 캐시(24시간)·WebView가 새 그림을 바로 받게 함
 const assetUrl = (name) => SCENE_URL + name + ASSET_VER
 const modUrl = (name) => assetUrl('mod-' + name + '.png')
 const SPRITE_IDS = new Set(['gpt', 'gemini', 'geumkong', 'taekong', 'gyulkong', 'kong', 'kung', 'taekyeong'])   // 그림이 없는 id는 kong으로 대체
@@ -485,6 +485,7 @@ const normMemberStatus = (s) => { const k = String(s || '').trim(); return STATU
 // 뒷모습 스프라이트(콩·귤콩·태콩·금콩)는 '앞줄' 책상(모니터 ↖·캐릭터는 ↖를 바라봄)에, 정면 스프라이트(GPT·제미나이·쿵)는 '뒷줄' 책상(모니터 ↘)에 앉는다.
 const BACK_VIEW = new Set(['kong', 'gyulkong', 'taekong', 'geumkong'])
 const CHAR_H_SIT = 74, CHAR_H_STAND = 78
+const SEAT_LIFT = { back: 8, front: 8, meetfar: 8 }   // 뒷줄·앞줄(의자 등받이)·회의 먼 쪽 좌석: 의자 좌판 높이에 맞춰 올려 앉히는 px(책상·의자에 얼굴이 덜 가림)
 
 // ── 나무 사무실 바닥(1000×400) — 껍데기 그림의 마루 네 꼭짓점 그대로. (u,v) ∈ [0,1]² 이 마루 전체 ──
 const FLOOR_T = [437.5, 81.25], FLOOR_R = [893.75, 262.5], FLOOR_L = [106.25, 215.6]
@@ -515,9 +516,9 @@ function islandSeats(cols, step) {
 const BOSS_SEAT = { kind: 'boss', x: 520, y: 146 }
 const WHITEBOARD_PROP = { a: 'prop-whiteboard', x: 222, y: 188, d: 188 }
 const TABLE_PROP = { a: 'table', x: 348, y: 200, d: 178 }
-const SOFA = [834, 276]
-const SOFA_PROP = { a: 'prop-sofa-nw', x: SOFA[0], y: SOFA[1], d: SOFA[1] - 6 }
-const SOFA_SEATS = [{ kind: 'sofa', x: 832, y: 282 }, { kind: 'sofa', x: 864, y: 288 }]
+const SOFA = [814, 284]                // 오른쪽 끝(863)이 나무 기둥(869~)과 겹치지 않게 안쪽·아래로
+const SOFA_PROP = { a: 'prop-sofa-nw', x: SOFA[0], y: SOFA[1], d: SOFA[1] - 26 }   // 착석 캐릭터가 소파 위(앞)에 그려지도록 깊이를 좌석보다 위로
+const SOFA_SEATS = [{ kind: 'sofa', x: SOFA[0] - 5, y: SOFA[1] - 18 }, { kind: 'sofa', x: SOFA[0] + 21, y: SOFA[1] - 24 }]   // 방석 위에 몸통이 앉고 발이 쿠션 앞 끝에 닿는 자리
 const MEET_FAR = [{ kind: 'meetfar', x: 353, y: 127 }, { kind: 'meetfar', x: 267, y: 164 }]      // 테이블 뒤 — 정면 스프라이트
 const MEET_NEAR = [{ kind: 'meetnear', x: 431, y: 157 }, { kind: 'meetnear', x: 343, y: 193 }]   // 테이블 앞 — 뒷모습 스프라이트
 const MEET_CHAR_DEPTH = 28              // 회의 앞쪽 좌석은 테이블(184)보다 z가 커야 앞에 그려진다
@@ -866,19 +867,22 @@ function renderScene() {
     if (st === 'waiting' && prevVis && prev.st === 'waiting') slot = { kind: 'idle', x: prev.x, y: prev.y }
     if (st === 'delivering') slot = (prevVis && prev.st === 'delivering') ? { kind: 'walk', x: prev.x, y: prev.y } : { kind: 'walk', ...(POI_NODES[idx % Math.max(1, POI_NODES.length)] || DOOR) }
     const seated = mode === 'sit' || mode === 'sleep'
+    // 뒷줄(책상이 앞을 가리는 좌석)은 의자 좌판에 엉덩이가 닿도록 8px 올려 앉힌다 — 책상 너머로 얼굴·어깨가 보인다
+    const lift = seated ? (SEAT_LIFT[slot.kind] || 0) : 0
+    const spotX = slot.x, spotY = slot.y - lift
     const d = seated ? seatCharDepth(slot) : slot.y
-    let walk = false, fromDoor = false, sx = slot.x, sy = slot.y
+    let walk = false, fromDoor = false, sx = spotX, sy = spotY
     if (!prevVis) { walk = true; fromDoor = true; sx = DOOR.x; sy = DOOR.y }
-    else if (Math.hypot(prev.x - slot.x, prev.y - slot.y) > 1.5) { walk = true; sx = prev.x; sy = prev.y }
+    else if (Math.hypot(prev.x - spotX, prev.y - spotY) > 1.5) { walk = true; sx = prev.x; sy = prev.y }
     if (st === 'delivering' && prevVis && prev.st === 'delivering') walk = false
     const hot = st === 'working' && seated
-    const e = { m, st, mode, boss: false, hot, seated, walk, fromDoor, sofa: !!pl.sofa, flip: false, x: sx, y: sy, d: walk ? sy : d, target: { x: slot.x, y: slot.y, d } }
+    const e = { m, st, mode, boss: false, hot, seated, walk, fromDoor, sofa: !!pl.sofa, flip: false, x: sx, y: sy, d: walk ? sy : d, target: { x: spotX, y: spotY, d } }
     entries.push(e)
-    if (!walk) ACTOR_PREV.set(id, { x: slot.x, y: slot.y, st, mode, vis: true })
+    if (!walk) ACTOR_PREV.set(id, { x: spotX, y: spotY, st, mode, vis: true })
 
     // 이름표 — 앉은 캐릭터는 발밑, 선 캐릭터는 조금 아래(뒷줄·회의 앞줄은 책상 앞면을 가리지 않게 더 아래)
     const tagDy = seated ? ((slot.kind === 'back' || slot.kind === 'meetfar') ? 30 : 8) : 8
-    e.tagDy = tagDy
+    e.tagDy = tagDy + lift   // syncOverlay는 target.y 기준이라 올려 앉힌 만큼 더해 이름표 자리를 맞춘다
     // 출입구로 걸어 들어오는 중에는 이름표를 미뤄 입구에 겹치지 않게 한다(도착하면 arrive에서 붙임)
     e.tagData = { m, st, x: slot.x, y: slot.y + tagDy }
     if (slot.kind !== 'walk' && !(walk && fromDoor)) tags.push(tagHtml(m, st, slot.x, slot.y + tagDy, false))
@@ -888,7 +892,7 @@ function renderScene() {
     if (st === 'meeting' || st === 'presenting') speech = String(m.speech || '').trim() || MEETING_CHATTER[idx % MEETING_CHATTER.length]
     else if (st === 'delivering') speech = String(m.speech || '').trim() || '완료!'
     else if (st === 'waiting' || st === 'working') speech = String(m.speech || '').trim()
-    if (speech) bubbles.push(bubbleHtml(m, speech, st, slot.x, slot.y, seated ? CHAR_H_SIT : CHAR_H_STAND))
+    if (speech) bubbles.push(bubbleHtml(m, speech, st, spotX, spotY, seated ? CHAR_H_SIT : CHAR_H_STAND))
   })
 
   const actorHtmls = entries.map((e) => actorHtml(e))
