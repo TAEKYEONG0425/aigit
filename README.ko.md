@@ -122,6 +122,7 @@ ChatGPT 닷츠·그록봇·피클·키링처럼 회사 서버에서 도는 에�
 - `GET /api/gems/snapshot` — 전체 현황 + 섹션별 갱신 시각(없는 섹션은 `meta.missing`)
 - `POST·GET /api/gems/ai-scores` — 3인 합의 점수(GPT·Gemini·태콩)를 올리고 집 PC가 폴링
 - `GET /api/gems/scan-days` · `GET /api/gems/scan-log/<날짜>/<묶음>` — 날짜별 검색 이력(최근 10일, 조회 전용)
+- `GET /api/gems/market-sentiment?symbols=490470` — 시장 심리·공포탐욕 대시보드(미국·한국 공포탐욕, 지표 4종, 뉴스 톤, 관심종목, 판정 · 공개 데이터 직접 조회 · 5분 캐시 · 열쇠 또는 방 주인)
 
 큰 목록은 집 PC가 `{ encoding: "zlib+base64", bytes, data }`로 올리고 서버가 풀어서 보관합니다(앱은 압축을 몰라도 됩니다). 풀지 못한 블록은 그 블록만 `needs_check`(자료 확인 필요)로 표시하고 나머지는 그대로 둡니다.
 

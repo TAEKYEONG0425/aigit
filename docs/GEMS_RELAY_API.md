@@ -56,6 +56,7 @@ sudo systemctl daemon-reload && sudo systemctl restart agenttalk
 | `POST /api/gems/single-review/<날짜>/<종목>` | 단일종목 AI 분석 요청을 집 PC 게이트웨이로 중계한다 | 링콩 v4.8.6 **전용 열쇠만** |
 | `GET /api/gems/single-review/<날짜>/<종목>` | 같은 중계(조회·상태 확인) | 〃 |
 | `POST /api/gems/control` | **실거래 켜기 / 끄기**(`{"action":"start"|"stop"}`)를 집 PC 게이트웨이로 중계한다 | 링콩 **전용 열쇠만**(`GEMS_CONTROL_TOKEN`) |
+| `GET /api/gems/market-sentiment?symbols=490470` | 미국·한국 공포탐욕, 핵심 지표 4종, 뉴스 톤, 관심종목, 종합 판정(공개 데이터 직접 조회·5분 캐시, 4-6) | 링콩 앱(열쇠 또는 방 주인) |
 
 **인증** — 위 표에서 `GEMS_RELAY_TOKEN`을 쓰는 길은 둘 다 됩니다.
 
@@ -431,6 +432,49 @@ curl -sS https://168-110-12-217.sslip.io/api/gems/control \
 | `gems_upstream_timeout` | `false` | `null` | 짧은 시간 초과 안에 응답 없음 |
 | `gems_upstream_error` | `true` | `null` | 집 PC 5xx·408·429 등 |
 | `unconfigured` | `false` | `null` | `GEMS_UPSTREAM_URL` 미설정 또는 형식 오류 |
+
+## 4-6. 시장 심리 `GET /api/gems/market-sentiment` (12-25 · 금콩 앱)
+
+금콩 앱의 **시장 심리·공포탐욕 대시보드**용입니다. 집 PC(GEMS)가 꺼져 있어도 동작하도록 서버가 공개 시장 데이터를 직접 조회합니다(집 PC 경유 없음 · 주문·계좌 길 없음).
+
+- 코드: `gems-market-sentiment.mjs` · 시험: `test/gems-market-sentiment.test.mjs` · 라이브 확인: `node scripts/check-market-sentiment.mjs`
+- 인증: 기존 GEMS 중계와 같습니다(`GEMS_RELAY_TOKEN` Bearer/`X-Gems-Token` 또는 방 주인). 열쇠가 없으면 `503 gems_off`.
+- 쿼리: `?symbols=490470`(기본 490470 세미파이브) — 쉼표 구분, 최대 10개. 6자리 숫자는 네이버증권(국내), 그 밖은 Yahoo 기호(`AAPL`·`^GSPC` 등).
+- 메서드·경로 오류: `405 gems_sentiment_method` · `400 gems_sentiment_path`
+- 캐시: **5분**(`cacheTtlSec: 300`). symbols 조합별 응답을 캐시하고 시장 지표(공통)와 종목별 자료는 따로 캐시합니다. 같은 조합이 겹쳐 오면 외부 왕복은 한 벌만 합니다.
+- 자료원: CNN Fear & Greed(미국) · Yahoo Finance chart(VIX `^VIX`·코스피 `^KS11`·원달러 `KRW=X`) · 네이버증권(국내 종목 시세·일별 종가, 실패 시 Yahoo `.KS/.KQ`) · Google News RSS(코스피 증시 헤드라인 키워드 톤)
+- **부분 실패에도 200**: 실패한 자리만 `자료 없음`/`확인 불가`/`데이터 없음`으로 표시하고 나머지를 그대로 내립니다. CNN이 실패하면 VIX 기반 대체 추정으로 내려가고, VIX도 실패하면 점수 자리는 `score: 50 · rating: "unknown" · label: "자료 없음"`입니다. 자료가 절반도 없으면 점수가 높아도 `verdict.action`을 `buy`로 단정하지 않습니다.
+
+응답(귤콩 프론트엔드 고정 계약):
+
+```json
+{
+  "ok": true,
+  "updatedAt": "2026-12-25T02:46:40.717Z",
+  "fearGreed": {
+    "us": { "score": 54.3, "label": "중립", "rating": "neutral", "source": "CNN Fear & Greed" },
+    "kr": { "score": 58.6, "label": "탐욕", "rating": "greed", "source": "KOSPI·USD/KRW·VIX 합성" }
+  },
+  "verdict": { "score": 60.6, "action": "watch", "label": "관망", "reason": "미국 54.3(중립), 한국 58.6(탐욕), ..." },
+  "indicators": [
+    { "key": "vix", "label": "VIX 공포지수", "value": "14.82", "signal": "good", "note": "낮은 변동성 — 시장 안정" },
+    { "key": "usdkrw", "label": "원달러 환율", "value": "1333.02원", "signal": "neutral", "note": "20일 -0.8% — 보합권" },
+    { "key": "ma_trend", "label": "KOSPI 이평 추세", "value": "20일선 위·혼조", "signal": "neutral", "note": "코스피 5246.43 · ..." },
+    { "key": "rsi", "label": "KOSPI RSI(14)", "value": "50.6", "signal": "neutral", "note": "중립 구간(30~70)" }
+  ],
+  "news": { "tone": "positive", "toneLabel": "긍정적", "summary": "헤드라인 10건 — ...", "items": [{ "title": "...", "url": "...", "tone": "positive" }] },
+  "watchlist": [
+    { "symbol": "490470", "name": "세미파이브", "price": 16070, "changePct": -0.19, "rsi14": 56.3, "maStatus": "정배열 (20일선 위)", "signal": "good" }
+  ],
+  "cacheTtlSec": 300
+}
+```
+
+- `indicators[].signal`·`watchlist[].signal`은 `good|neutral|caution`. 종목 자료를 못 읽었을 때만 `watchlist[].signal = "unknown"`(같은 줄 `maStatus: "데이터 없음"`).
+- `verdict.action`은 `buy|watch|caution` — 가중 점수(미국 25%·한국 25%·VIX 15%·환율 10%·코스피 이평 15%·코스피 RSI 10%, 빠진 자료는 재정규화)로 65 이상 `buy`, 40 이상 `watch`, 그 아래 `caution`.
+- 한국 합성 점수: 코스피 20·60일선 추세 45% + 원달러 20일 변동(원화 약세일수록 낮음) 25% + VIX 수준 30%.
+- `news`의 `tone`은 제목 키워드 사전 기반의 거친 판정입니다(정확한 감성 분석 아님). 뉴스 조회가 실패하면 `tone: "neutral"`, `items: []`.
+- 시험용 환경변수(평소에는 비워 둠): `GEMS_SENTIMENT_CNN_URL` · `GEMS_SENTIMENT_YAHOO_BASE` · `GEMS_SENTIMENT_NAVER_QUOTE_BASE` · `GEMS_SENTIMENT_NAVER_HISTORY_URL` · `GEMS_SENTIMENT_NEWS_URL` · `GEMS_SENTIMENT_TIMEOUT_MS`
 
 ## 5. 상한과 안전
 

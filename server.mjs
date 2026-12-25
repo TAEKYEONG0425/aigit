@@ -24,6 +24,7 @@ import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY
 import { createSingleReviewProxy, MAX_REQUEST_BYTES as GEMS_SINGLE_REVIEW_MAX_BODY } from './gems-single-review.mjs'   // GEMS 단일종목 AI 분석 중계(12-16): 전용 열쇠로 PC 사설 게이트웨이에 중계만
 import { createControlProxy, MAX_REQUEST_BYTES as GEMS_CONTROL_MAX_BODY } from './gems-control.mjs'   // GEMS 실거래 켜기/끄기 중계(12-17): 전용 열쇠로 PC에 start/stop만 중계
 import { createGatewayProbe } from './gems-gateway.mjs'   // GEMS 게이트웨이 상태(12-20): 스냅샷 meta.gateway — 짧은 시간 초과·캐시로 PC 도달·인증 상태만 알린다
+import { createMarketSentiment } from './gems-market-sentiment.mjs'   // GEMS 시장 심리(12-25): 미국·한국 공포탐욕, 핵심 지표 4종, 뉴스 톤, 관심종목 — 공개 데이터 직접 조회·5분 캐시
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -94,6 +95,17 @@ const GEMS_GATEWAY = createGatewayProbe({
   upstreamToken: String(process.env.GEMS_UPSTREAM_CONTROL_TOKEN || '').trim() || String(process.env.GEMS_CONTROL_TOKEN || '').trim(),
   timeoutMs: /^\d+$/.test(String(process.env.GEMS_GATEWAY_TIMEOUT_MS ?? '')) ? Number(process.env.GEMS_GATEWAY_TIMEOUT_MS) : undefined,
   cacheTtlMs: /^\d+$/.test(String(process.env.GEMS_GATEWAY_CACHE_MS ?? '')) ? Number(process.env.GEMS_GATEWAY_CACHE_MS) : undefined,
+})
+// GEMS 시장 심리(12-25): 금콩 앱 「시장 심리·공포탐욕」 대시보드(GET /api/gems/market-sentiment).
+// 집 PC가 꺼져 있어도 동작하도록 공개 시장 데이터(CNN·Yahoo·네이버증권·Google News)를 서버가 직접 조회하고 5분 캐시한다.
+// 자료원 주소는 기본값(SOURCES)을 쓰고, 시험에서만 아래 환경변수로 국소 모의 서버를 가리킨다.
+const GEMS_SENTIMENT = createMarketSentiment({
+  cnnUrl: process.env.GEMS_SENTIMENT_CNN_URL,
+  yahooBase: process.env.GEMS_SENTIMENT_YAHOO_BASE,
+  naverQuoteBase: process.env.GEMS_SENTIMENT_NAVER_QUOTE_BASE,
+  naverHistoryUrl: process.env.GEMS_SENTIMENT_NAVER_HISTORY_URL,
+  newsUrl: process.env.GEMS_SENTIMENT_NEWS_URL,
+  timeoutMs: Number(process.env.GEMS_SENTIMENT_TIMEOUT_MS) || undefined,
 })
 function run(cmd, args, input, ms) {
   return new Promise((ok) => {
@@ -573,6 +585,13 @@ http.createServer(async (q, s) => {
       if (!GEMS.on) return send({ ok: false, code: 'gems_off', error: 'GEMS 중계가 꺼져 있습니다(서버에 GEMS_RELAY_TOKEN 미설정)' }, 503)
       if (!GEMS.auth(q.headers) && !isOwner) throw bad('GEMS 중계 열쇠가 필요합니다(Authorization: Bearer 또는 X-Gems-Token)', 401)   // 집 PC·앱은 열쇠, 방 주인은 기존 열쇠·세션
       const act = seg[2] || '', qs = Object.fromEntries(u.searchParams)
+      // GEMS 시장 심리(12-25): 인증은 아래 GEMS 중계 검사(조회용 열쇠 또는 방 주인)를 그대로 통과한 뒤 들어온다.
+      // 기존 중계·피클방 경로는 건드리지 않고 이 한 길만 더한다.
+      if (act === 'market-sentiment') {
+        if (seg.length !== 3) return send({ ok: false, code: 'gems_sentiment_path', error: '경로는 /api/gems/market-sentiment 입니다' }, 400)
+        if (q.method !== 'GET') return send({ ok: false, code: 'gems_sentiment_method', error: 'GET만 받습니다' }, 405)
+        return send(await GEMS_SENTIMENT.get({ symbols: u.searchParams.getAll('symbols').join(',') }))
+      }
       if (act === 'snapshot' && q.method === 'POST') return send(GEMS.push(await readBodyLimited(q, GEMS.limits.maxSnapshot)))
       if (act === 'snapshot' && q.method === 'GET') {
         const one = seg[3] || qs.section
