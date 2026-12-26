@@ -451,7 +451,7 @@ test('HTTP: 오피스 조회·지시 명령·상태 갱신·방 글/권한·화�
     assert.match(officePage.headers['content-security-policy'] || '', /default-src 'none'/)
 
     // 오피스 그림(4단계 배경·캐릭터·효과)은 /assets/office/*.png 로만 공개하고 경로를 벗어나면 404
-    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-mid.png', 'office-bg-large.png', 'char-geumkong.png', 'char-geumkong-sit.png', 'char-taekyeong-sit.png', 'char-muse.png', 'char-aside.png', 'char-orca.png', 'fx-bulb.png', 'fx-spark.png']) {
+    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-mid.png', 'office-bg-large.png', 'char-geumkong.png', 'char-geumkong-sit.png', 'char-taekyeong-sit.png', 'char-muse.png', 'char-aside.png', 'char-orca.png', 'fx-bulb.png', 'fx-spark.png', 'fx-fire1.png', 'fx-fire2.png', 'char-gpt-sit2.png', 'char-gpt-walk1.png', 'char-gpt-walk2.png', 'char-taekyeong-sit2.png']) {
       const img = await raw('/assets/office/' + name)
       assert.equal(img.status, 200, name)
       assert.match(img.headers['content-type'] || '', /image\/png/, name)
