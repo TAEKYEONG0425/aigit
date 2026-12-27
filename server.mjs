@@ -23,6 +23,7 @@ import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10)
 import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION, RELAY_FEATURES as GEMS_FEATURES } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
 import { createSingleReviewProxy, MAX_REQUEST_BYTES as GEMS_SINGLE_REVIEW_MAX_BODY } from './gems-single-review.mjs'   // GEMS 단일종목 AI 분석 중계(12-16): 전용 열쇠로 PC 사설 게이트웨이에 중계만
 import { createControlProxy, MAX_REQUEST_BYTES as GEMS_CONTROL_MAX_BODY } from './gems-control.mjs'   // GEMS 실거래 켜기/끄기 중계(12-17): 전용 열쇠로 PC에 start/stop만 중계
+import { createPhoneUseRelay, MAX_BODY_BYTES as PHONE_USE_MAX_BODY } from './phone-use.mjs'   // 원격 폰유즈 중계(12-27): 방 주인이 넣은 작업을 폰 앱이 집어 실행 — 전용 열쇠·화이트리스트 8종
 import { createGatewayProbe } from './gems-gateway.mjs'   // GEMS 게이트웨이 상태(12-20): 스냅샷 meta.gateway — 짧은 시간 초과·캐시로 PC 도달·인증 상태만 알린다
 import { createMarketSentiment } from './gems-market-sentiment.mjs'   // GEMS 시장 심리(12-25): 미국·한국 공포탐욕, 핵심 지표 4종, 뉴스 톤, 관심종목 — 공개 데이터 직접 조회·5분 캐시
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
@@ -88,6 +89,14 @@ const GEMS_CONTROL = createControlProxy({
   otherTokens: [GEMS_TOKEN, String(process.env.GEMS_SINGLE_REVIEW_TOKEN || '').trim(), OWNER, PLUG],
 })
 if (!GEMS_CONTROL.on) console.log(`GEMS 실거래 제어 중계 꺼짐: ${GEMS_CONTROL.offCode}`)
+// 원격 폰유즈 중계(12-27): 링콩(금콩) 앱 v5.0.14가 오라클에서 작업을 집어가 실행한다.
+// 방 주인은 넣기·승인·보기만, 폰 전용 열쇠(PHONE_USE_TOKEN)는 집기·결과 보고만 — 열쇠가 없거나 다른 열쇠와 겹치면 꺼진다.
+const PHONE_USE = createPhoneUseRelay({
+  home: HOME,
+  token: process.env.PHONE_USE_TOKEN,
+  otherTokens: [GEMS_TOKEN, String(process.env.GEMS_SINGLE_REVIEW_TOKEN || '').trim(), String(process.env.GEMS_CONTROL_TOKEN || '').trim(), OWNER, PLUG],
+})
+if (!PHONE_USE.on) console.log(`원격 폰유즈 중계 꺼짐: ${PHONE_USE.offCode}`)
 // GEMS 게이트웨이 상태(12-20): 링콩 v4.9.4가 GET /api/gems/snapshot 의 meta.gateway 로 읽는다.
 // 집 PC 주소·열쇠는 응답에 싣지 않고, 짧은 시간 초과·캐시로 스냅샷 응답을 늦추지 않는다.
 const GEMS_GATEWAY = createGatewayProbe({
@@ -497,7 +506,7 @@ http.createServer(async (q, s) => {
     const fhost = (loopback && xfh) || host, proto = String(q.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (tsHost() ? 'https' : 'http')
     const origin = `${proto}://${fhost}`
     // 로컬(127.0.0.1·Tailscale serve)이 아니어도 ①로그인·QR·인증 API ②유효한 방 주인 인증(열쇠 헤더·세션 쿠키)이면 공개 HTTPS 도메인에서 연다(12-09). 그 바깥의 미인증 접근은 그대로 막는다
-    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth') || (seg[0] === 'api' && seg[1] === 'gems') || (seg[0] === 'api' && seg[1] === 'rooms' && seg[3] === 'signal' && seg.length === 4 && q.method === 'GET')   // 공개 신호(12-10)는 열쇠 없이: 훅이 어디서 돌아도 닿게. GEMS 중계(12-15)는 아래에서 자기 열쇠로 따로 검사한다
+    const local = [`127.0.0.1:${PORT}`, `127.0.0.1:${RPORT}`, `localhost:${PORT}`, tsHost()].includes(host), authPath = seg[0] === 'login' || (seg[0] === 'api' && seg[1] === 'auth') || (seg[0] === 'api' && seg[1] === 'gems') || (seg[0] === 'api' && seg[1] === 'phone-use') || (seg[0] === 'api' && seg[1] === 'rooms' && seg[3] === 'signal' && seg.length === 4 && q.method === 'GET')   // 공개 신호(12-10)는 열쇠 없이: 훅이 어디서 돌아도 닿게. GEMS 중계(12-15)·폰유즈 중계(12-27)는 아래에서 자기 열쇠로 따로 검사한다
     if (PUBH.length && !local && !PUBH.includes(host.toLowerCase())) throw bad('허용되지 않은 주소', 403)   // 공개 호스트를 정해 두었으면 그 호스트만(로컬은 늘 그대로)
     // 참가자 열쇠(12-10): 공개 HTTPS에서도 참가자는 자기 방(/api/rooms/<그 방>)에만 들어갈 수 있다(글·say·aside·wait·signal).
     // 다른 방·방 목록(/api/rooms)·/api/peers·/api/setup은 그대로 잠근다. 내보낸(state left) 참가자 토큰도 거부
@@ -611,6 +620,43 @@ http.createServer(async (q, s) => {
       if (act === 'scan-log' && q.method === 'GET') return send(GEMS.scanLog(decodeURIComponent(seg[3] || ''), decodeURIComponent(seg[4] || ''), qs))
       if (act === 'sections' && q.method === 'GET') return send({ ok: true, relayVersion: GEMS_RELAY_VERSION, sections: GEMS_SECTIONS, features: GEMS_FEATURES, snapshot: GEMS.status() })
       throw bad('없는 동작', 404)
+    }
+    // ── 원격 폰유즈 중계(12-27): 방 주인이 작업을 넣고, 폰 앱(v5.0.14)이 집어(claim) 실행 결과만 보고한다.
+    //    역할 분리: /enqueue·/approve 는 방 주인만, /next·/result 는 폰 전용 열쇠만, /status 는 둘 다. 본문은 1MB까지.
+    if (seg[1] === 'phone-use') {
+      if (!PHONE_USE.on) return send({ ok: false, code: PHONE_USE.offCode, error: PHONE_USE.offMessage() }, 503)
+      if (seg.length !== 3) return send({ ok: false, code: 'phone_use_path', error: '경로는 /api/phone-use/<동작> 입니다' }, 400)
+      const act = seg[2] || '', phoneOK = PHONE_USE.auth(q.headers)
+      const parseBody = async () => {
+        try { return await readBodyLimited(q, PHONE_USE_MAX_BODY) } catch (e) {
+          if (e && e.c === 413) throw Object.assign(new Error(`본문이 너무 큽니다(상한 ${PHONE_USE_MAX_BODY}바이트)`), { status: 413, code: 'phone_use_too_large' })
+          throw Object.assign(new Error('본문이 JSON이 아닙니다'), { status: 400, code: 'phone_use_invalid' })
+        }
+      }
+      try {
+        if (act === 'enqueue' || act === 'approve') {
+          if (q.method !== 'POST') return send({ ok: false, code: 'phone_use_method', error: 'POST만 받습니다' }, 405)
+          if (!isOwner) return send({ ok: false, code: phoneOK ? 'phone_use_owner_only' : 'phone_use_auth', error: '방 주인만 할 수 있습니다' }, phoneOK ? 403 : 401)
+          const body = await parseBody()
+          return send(act === 'enqueue' ? PHONE_USE.enqueue(body) : PHONE_USE.approve(body))
+        }
+        if (act === 'next' || act === 'result') {
+          if (q.method !== (act === 'next' ? 'GET' : 'POST')) return send({ ok: false, code: 'phone_use_method', error: `${act === 'next' ? 'GET' : 'POST'}만 받습니다` }, 405)
+          if (!phoneOK) return send({ ok: false, code: isOwner ? 'phone_use_phone_only' : 'phone_use_auth', error: '폰 전용 열쇠(X-Phone-Use-Token 또는 Authorization: Bearer)가 필요합니다' }, isOwner ? 403 : 401)
+          if (act === 'next') return send(PHONE_USE.next({ device: u.searchParams.get('device') || '' }))
+          const body = await parseBody()
+          return send(PHONE_USE.result(body))
+        }
+        if (act === 'status') {
+          if (q.method !== 'GET') return send({ ok: false, code: 'phone_use_method', error: 'GET만 받습니다' }, 405)
+          if (!isOwner && !phoneOK) return send({ ok: false, code: 'phone_use_auth', error: '방 주인 또는 폰 전용 열쇠가 필요합니다' }, 401)
+          return send(PHONE_USE.status({ id: u.searchParams.get('id') || '', image: u.searchParams.get('image') !== '0' }))
+        }
+        return send({ ok: false, code: 'phone_use_not_found', error: '없는 동작입니다' }, 404)
+      } catch (e) {
+        if (e && e.status) return send({ ok: false, code: e.code || 'phone_use_invalid', error: String(e.message || '요청을 처리하지 못했습니다').slice(0, 200) }, e.status)
+        throw e
+      }
     }
     let body = {}
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
