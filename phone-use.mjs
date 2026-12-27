@@ -5,9 +5,9 @@
 //  ① 폰 몫(/next·/result)은 전용 열쇠(PHONE_USE_TOKEN)만 받는다 — 방 주인·세션·참가자·GEMS 열쇠로는 못 들어온다.
 //  ② 방 주인 몫(/enqueue·/approve·/status)에는 폰 전용 열쇠가 못 들어온다(역할 분리).
 //  ③ 열쇠가 없거나 다른 열쇠와 겹치면 통째로 503 (fail-closed).
-//  ④ 동작은 화이트리스트 8종(screen_read·type_text·tap_text·scroll·wait·back·home·open_app)뿐이다.
-//     좌표 탭(tap_xy)·스와이프·드래그·노드 클릭·오피스 메시지 조회는 하드 400.
-//  ⑤ tap_text 는 반드시 주인 승인(awaiting_approval → approve)을 거쳐야 진행한다.
+//  ④ 동작은 화이트리스트 9종(screen_read·type_text·tap_text·tap_xy·scroll·wait·back·home·open_app)뿐이다.
+//     스와이프·드래그·노드 클릭·오피스 메시지 조회는 하드 400.
+//  ⑤ tap_text·tap_xy 는 반드시 주인 승인(awaiting_approval → approve)을 거쳐야 진행한다.
 //  ⑥ 저장은 <HOME>/phone-use.json (0600, 임시 파일 → rename). 상한을 넘으면 오래된 이미지부터 정리한다. 열쇠는 파일에 쓰지 않는다.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -31,8 +31,10 @@ export const MIN_WAIT_SEC = 0.3
 export const MAX_WAIT_SEC = 5
 export const MAX_DATA_BYTES = 32 * 1024
 
-export const ACTIONS = ['screen_read', 'type_text', 'tap_text', 'scroll', 'wait', 'back', 'home', 'open_app']
-export const FORBIDDEN_ACTIONS = ['tap_xy', 'swipe', 'drag', 'click_node', 'fetch_office_messages']
+export const ACTIONS = ['screen_read', 'type_text', 'tap_text', 'tap_xy', 'scroll', 'wait', 'back', 'home', 'open_app']
+export const APPROVAL_ACTIONS = ['tap_text', 'tap_xy']
+export const FORBIDDEN_ACTIONS = ['swipe', 'drag', 'click_node', 'fetch_office_messages']
+export const MAX_COORD = 5000
 export const PACKAGE_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
 export const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp']
 
@@ -52,10 +54,13 @@ const ms = (v) => { const n = typeof v === 'number' ? v : Date.parse(v); return 
 const isInt = (v) => typeof v === 'number' && Number.isInteger(v)
 const trimmed = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max ? v.trim() : null
 
-// ── 단계 검증(화이트리스트 8종) ─────────────────────────────────────────────
+// ── 단계 검증(화이트리스트 9종) ─────────────────────────────────────────────
 export function validPackageName(v) {
   return typeof v === 'string' && v.length <= 128 && PACKAGE_RE.test(v)
 }
+
+/** 주인 승인을 거쳐야만 진행(step 보고)하는 동작 — tap_text·tap_xy */
+export const needsApproval = (step) => !!step && APPROVAL_ACTIONS.includes(step.action)
 
 export function normalizeStep(raw) {
   if (!plain(raw)) throw fail(400, 'phone_use_step_invalid', '단계는 객체여야 합니다')
@@ -78,6 +83,11 @@ export function normalizeStep(raw) {
       if (!text) throw fail(400, 'phone_use_step_invalid', `tap_text.text가 필요합니다(1~${MAX_TAP_TEXT}자)`)
       if (raw.exact !== undefined && typeof raw.exact !== 'boolean') throw fail(400, 'phone_use_step_invalid', 'tap_text.exact는 true/false여야 합니다')
       return { action, text, ...(raw.exact !== undefined ? { exact: raw.exact } : {}) }
+    }
+    case 'tap_xy': {
+      if (!isInt(raw.x) || raw.x < 0 || raw.x > MAX_COORD) throw fail(400, 'phone_use_step_invalid', `tap_xy.x는 0~${MAX_COORD} 사이의 정수여야 합니다`)
+      if (!isInt(raw.y) || raw.y < 0 || raw.y > MAX_COORD) throw fail(400, 'phone_use_step_invalid', `tap_xy.y는 0~${MAX_COORD} 사이의 정수여야 합니다`)
+      return { action, x: raw.x, y: raw.y }
     }
     case 'scroll':
       if (!DIRECTIONS.includes(raw.direction)) throw fail(400, 'phone_use_step_invalid', 'scroll.direction은 up·down·left·right 중 하나여야 합니다')
@@ -310,10 +320,10 @@ export function createPhoneUseRelay({ home, token, otherTokens = [], now = () =>
       if (image) t.image = { ...image, at, stepIndex: stepIndex ?? null }
     }
 
-    // 승인 대기: 폰이 tap_text 단계에서 멈추고 주인 승인을 묻는다(같은 요청을 다시 보내면 현재 승인 상태를 돌려준다)
+    // 승인 대기: 폰이 tap_text·tap_xy 단계에서 멈추고 주인 승인을 묻는다(같은 요청을 다시 보내면 현재 승인 상태를 돌려준다)
     if (st === 'awaiting_approval') {
       const si = checkStepIndex()
-      if (t.steps[si].action !== 'tap_text') { if (swept) save(); throw fail(400, 'phone_use_step_invalid', 'awaiting_approval은 tap_text 단계에서만 됩니다') }
+      if (!needsApproval(t.steps[si])) { if (swept) save(); throw fail(400, 'phone_use_step_invalid', 'awaiting_approval은 tap_text·tap_xy 단계에서만 됩니다') }
       if (t.approval === 'denied') { if (swept) save(); return { ok: true, id: t.id, status: 'awaiting_approval', approval: 'denied' } }
       if (t.approval === 'approved' && t.stepIndex === si) { if (swept) save(); return { ok: true, id: t.id, status: 'awaiting_approval', approval: 'approved' } }
       if (t.status === 'awaiting_approval' && t.stepIndex === si) { if (swept) save(); return { ok: true, id: t.id, status: 'awaiting_approval', approval: 'pending' } }
@@ -341,10 +351,10 @@ export function createPhoneUseRelay({ home, token, otherTokens = [], now = () =>
     // t.status === 'claimed'
     if (st === 'step') {
       const si = checkStepIndex()
-      // tap_text 단계는 주인이 그 단계를 승인(approval: approved)했을 때만 실행 결과를 받는다
-      if (t.steps[si].action === 'tap_text' && !(t.approval === 'approved' && t.stepIndex === si)) {
+      // tap_text·tap_xy 단계는 주인이 그 단계를 승인(approval: approved)했을 때만 실행 결과를 받는다
+      if (needsApproval(t.steps[si]) && !(t.approval === 'approved' && t.stepIndex === si)) {
         if (swept) save()
-        throw fail(409, 'phone_use_approval_required', 'tap_text 단계는 주인 승인을 받아야 진행할 수 있습니다')
+        throw fail(409, 'phone_use_approval_required', 'tap_text·tap_xy 단계는 주인 승인을 받아야 진행할 수 있습니다')
       }
       noteResult(si, st)
       t.status = 'claimed'; t.approval = null
@@ -433,6 +443,6 @@ export function createPhoneUseRelay({ home, token, otherTokens = [], now = () =>
       maxBody: MAX_BODY_BYTES, maxActive: MAX_ACTIVE, maxSteps: MAX_STEPS, maxFinished: MAX_FINISHED,
       maxImageBytes: MAX_IMAGE_BYTES, maxImageB64: MAX_IMAGE_B64, maxFileBytes: MAX_FILE_BYTES,
     },
-    actions: ACTIONS, forbiddenActions: FORBIDDEN_ACTIONS,
+    actions: ACTIONS, approvalActions: APPROVAL_ACTIONS, forbiddenActions: FORBIDDEN_ACTIONS,
   }
 }
