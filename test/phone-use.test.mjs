@@ -1,14 +1,14 @@
 // 원격 폰유즈 중계(12-27): 방 주인이 넣은 작업(steps)을 폰 앱이 집어(claim) 실행 보고하는지.
 // 보는 것: ①폰 전용 열쇠 분리(미설정·충돌 503, 무인증·오답 401, owner↔phone 역할 분리 403)
-// ②enqueue → next(1회 claim) → result → status 왕복 ③awaiting_approval → approve true/false·취소·409
-// ④허용 밖 동작 400·값 범위 400(steps 12·type_text 2000·tap_text 60·open_app 패키지명·wait 0.3~5)
+// ②enqueue → next(1회 claim) → result → status 왕복 ③awaiting_approval → approve true/false·취소·409 (tap_text·tap_xy)
+// ④허용 밖 동작 400·값 범위 400(steps 12·type_text 2000·tap_text 60·tap_xy 0~5000·open_app 패키지명·wait 0.3~5)
 // ⑤대기 5건 초과 409·만료·동시 next 1건만 claim·본문 1MB 초과 413·이미지 400KB·20건 보관·8MB 이미지 정리
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { spawn } from 'node:child_process'
 import {
-  createPhoneUseRelay, normalizeStep, PHONE_USE_VERSION, ACTIONS, FORBIDDEN_ACTIONS,
+  createPhoneUseRelay, normalizeStep, PHONE_USE_VERSION, ACTIONS, APPROVAL_ACTIONS, FORBIDDEN_ACTIONS, MAX_COORD,
   MAX_TYPE_TEXT, MAX_TAP_TEXT, MAX_IMAGE_BYTES, MAX_IMAGE_B64, MAX_FILE_BYTES,
 } from '../phone-use.mjs'
 
@@ -49,10 +49,12 @@ async function call(p, { method = 'GET', body, headers = {} } = {}) {
 after(stop)
 
 // ── 1) 단계 검증 단위 ────────────────────────────────────────────────────
-test('검증: 허용 동작 8종뿐, 제외 동작(tap_xy·swipe·drag·click_node·fetch_office_messages)은 하드 400', () => {
+test('검증: 허용 동작 9종뿐, 제외 동작(swipe·drag·click_node·fetch_office_messages)은 하드 400', () => {
   assert.equal(PHONE_USE_VERSION, 'phone-use-1')
-  assert.deepEqual(ACTIONS, ['screen_read', 'type_text', 'tap_text', 'scroll', 'wait', 'back', 'home', 'open_app'])
-  assert.deepEqual(FORBIDDEN_ACTIONS, ['tap_xy', 'swipe', 'drag', 'click_node', 'fetch_office_messages'])
+  assert.deepEqual(ACTIONS, ['screen_read', 'type_text', 'tap_text', 'tap_xy', 'scroll', 'wait', 'back', 'home', 'open_app'])
+  assert.deepEqual(APPROVAL_ACTIONS, ['tap_text', 'tap_xy'])
+  assert.deepEqual(FORBIDDEN_ACTIONS, ['swipe', 'drag', 'click_node', 'fetch_office_messages'])
+  assert.equal(MAX_COORD, 5000)
   const bad = (step, code) => assert.throws(() => normalizeStep(step), (e) => e.status === 400 && (!code || e.code === code), JSON.stringify(step))
   // 허용 밖(모르는 동작·제외 동작·모양 오류)
   for (const a of FORBIDDEN_ACTIONS) bad({ action: a }, 'phone_use_action_forbidden')
@@ -72,6 +74,14 @@ test('검증: 허용 동작 8종뿐, 제외 동작(tap_xy·swipe·drag·click_no
   assert.equal(normalizeStep({ action: 'tap_text', text: '가'.repeat(MAX_TAP_TEXT) }).text.length, 60)
   bad({ action: 'tap_text', text: '가'.repeat(MAX_TAP_TEXT + 1) }, 'phone_use_step_invalid')
   bad({ action: 'tap_text', text: '   ' }); bad({ action: 'tap_text', text: 1 }); bad({ action: 'tap_text', text: 'ok', exact: 'yes' })
+  // tap_xy: x·y 정수 0~5000, 여분 필드는 버림
+  assert.deepEqual(normalizeStep({ action: 'tap_xy', x: 0, y: 0, extra: 'x' }), { action: 'tap_xy', x: 0, y: 0 })
+  assert.deepEqual(normalizeStep({ action: 'tap_xy', x: MAX_COORD, y: MAX_COORD }), { action: 'tap_xy', x: 5000, y: 5000 })
+  assert.deepEqual(normalizeStep({ action: 'tap_xy', x: 1080, y: 2400 }), { action: 'tap_xy', x: 1080, y: 2400 })
+  bad({ action: 'tap_xy' }, 'phone_use_step_invalid')
+  for (const [x, y] of [[-1, 0], [0, -1], [5001, 0], [0, 5001], [10.5, 10], [10, 10.5], ['10', 10], [10, '10'], [NaN, 10], [10, Infinity], [null, 10], [undefined, 10], [true, 10]]) {
+    bad({ action: 'tap_xy', x, y }, 'phone_use_step_invalid')
+  }
   // scroll: up|down|left|right
   for (const direction of ['up', 'down', 'left', 'right']) assert.deepEqual(normalizeStep({ action: 'scroll', direction }), { action: 'scroll', direction })
   for (const direction of ['diagonal', 'UP', '', null, 1]) bad({ action: 'scroll', direction })
@@ -345,6 +355,75 @@ test('승인: tap_text 는 awaiting_approval → approve true(진행)/false(거�
   assert.equal(r.j.status, 'cancelled')
   // 없는 id approve → 404
   assert.equal((await call('/api/phone-use/approve', { method: 'POST', headers: ownerH(owner), body: { id: 'pu_000000000000', approve: true } })).s, 404)
+})
+
+// ── 5-1) 서버: tap_xy 좌표 탭 — 허용·범위 밖 400·승인 강제 ─────────────────
+test('tap_xy: 0~5000 정수 허용, 범위 밖 400, 승인 없이 step 409, 승인 뒤 정상 통과', async () => {
+  const home = await up(baseEnv())
+  const owner = fs.readFileSync(path.join(home, 'owner.token'), 'utf8').trim()
+  const enq = (body) => call('/api/phone-use/enqueue', { method: 'POST', headers: ownerH(owner), body })
+  // 범위 밖·정수 아님 → 400 phone_use_step_invalid (넣지 않는다)
+  for (const step of [
+    { action: 'tap_xy' },
+    { action: 'tap_xy', x: -1, y: 10 },
+    { action: 'tap_xy', x: 10, y: -1 },
+    { action: 'tap_xy', x: 5001, y: 10 },
+    { action: 'tap_xy', x: 10, y: 5001 },
+    { action: 'tap_xy', x: 10.5, y: 10 },
+    { action: 'tap_xy', x: '10', y: 10 },
+    { action: 'tap_xy', x: null, y: 10 },
+    { action: 'tap_xy', x: 10, y: true },
+  ]) {
+    const r = await enq({ title: 'x', steps: [step] })
+    assert.equal(r.s, 400, JSON.stringify(step)); assert.equal(r.j.code, 'phone_use_step_invalid', JSON.stringify(step))
+  }
+  // 경계값 0·5000 허용, 여분 필드는 버림
+  const e = await enq({ title: '상품 리뷰 WebView 좌표 탭', by: '태콩', steps: [
+    { action: 'screen_read' },
+    { action: 'tap_xy', x: 0, y: 0, extra: 'x' },
+    { action: 'tap_xy', x: 5000, y: 5000 },
+  ] })
+  assert.equal(e.s, 200); assert.equal(e.j.status, 'queued')
+  const id = e.j.id
+  // 폰이 집어가면 정규화된 단계가 보인다
+  const n = await call('/api/phone-use/next?device=z-fold7', { headers: bearer(PHONE) })
+  assert.equal(n.s, 200); assert.equal(n.j.task.id, id)
+  assert.deepEqual(n.j.task.steps[1], { action: 'tap_xy', x: 0, y: 0 })
+  assert.deepEqual(n.j.task.steps[2], { action: 'tap_xy', x: 5000, y: 5000 })
+  // 승인 없이 tap_xy(단계 1) step 보고 → 409 phone_use_approval_required
+  let r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 1, status: 'step', ok: true } })
+  assert.equal(r.s, 409); assert.equal(r.j.code, 'phone_use_approval_required')
+  // awaiting_approval 은 tap_xy 단계에서도 받는다 → pending
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 1, status: 'awaiting_approval', tool: 'tap_xy', short: '(120, 480) 누르기' } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'awaiting_approval'); assert.equal(r.j.approval, 'pending')
+  // 승인 전 step → 409 phone_use_state
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 1, status: 'step' } })
+  assert.equal(r.s, 409); assert.equal(r.j.code, 'phone_use_state')
+  // 방 주인 approve:true → claimed + approved
+  r = await call('/api/phone-use/approve', { method: 'POST', headers: ownerH(owner), body: { id, approve: true, note: '좌표 탭 승인' } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'claimed'); assert.equal(r.j.approval, 'approved')
+  // 폰이 다시 물으면 approved
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 1, status: 'awaiting_approval' } })
+  assert.equal(r.s, 200); assert.equal(r.j.approval, 'approved')
+  // 승인된 tap_xy 단계는 step 으로 통과
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 1, status: 'step', ok: true, tool: 'tap_xy', short: '눌렀다' } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'claimed')
+  // 다음 tap_xy(단계 2)는 앞 승인이 지워져 다시 승인을 묻는다
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 2, status: 'step', ok: true } })
+  assert.equal(r.s, 409); assert.equal(r.j.code, 'phone_use_approval_required')
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 2, status: 'awaiting_approval' } })
+  assert.equal(r.s, 200); assert.equal(r.j.approval, 'pending')
+  r = await call('/api/phone-use/approve', { method: 'POST', headers: ownerH(owner), body: { id, approve: true } })
+  assert.equal(r.j.status, 'claimed'); assert.equal(r.j.approval, 'approved')
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 2, status: 'step', ok: true } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'claimed')
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 2, status: 'done', summary: '좌표 탭 완료' } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'done')
+  // 승인이 필요 없는 단계(screen_read)는 여전히 awaiting_approval 400
+  const id2 = (await enq({ title: '일반 단계', steps: [{ action: 'screen_read' }] })).j.id
+  await call('/api/phone-use/next', { headers: bearer(PHONE) })
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id: id2, stepIndex: 0, status: 'awaiting_approval' } })
+  assert.equal(r.s, 400); assert.equal(r.j.code, 'phone_use_step_invalid')
 })
 
 // ── 6) 서버: 검증·상한·대기 5건·본문 1MB ─────────────────────────────────

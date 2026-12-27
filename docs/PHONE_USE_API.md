@@ -1,7 +1,7 @@
 # 원격 폰유즈 중계 API (12-27 · 금콩 v5.0.14)
 
 노르 서버(오라클)가 **「폰이 할 일(steps)」을 잠깐 담아 두고**, 집을 안 팔고 있지 않을 때 **폰 앱(금콩 v5.0.14)** 이 직접 집어(claim) 가 실행하고 결과만 보고하게 하는 중계입니다.
-노르는 판단하지 않고 **보관·전달만** 합니다. 동작은 **화이트리스트 8종**뿐이고, 좌표 탭·스와이프·드래그·노드 클릭·오피스 메시지 조회는 길 자체가 없습니다(하드 400). **`tap_text`(글자 눌러 누르기)는 반드시 방 주인의 승인**(`awaiting_approval → approve`)을 거쳐야 실행됩니다.
+노르는 판단하지 않고 **보관·전달만** 합니다. 동작은 **화이트리스트 9종**뿐이고, 스와이프·드래그·노드 클릭·오피스 메시지 조회는 길 자체가 없습니다(하드 400). **`tap_text`(글자 눌러 누르기)와 `tap_xy`(좌표 눌러 누르기)는 반드시 방 주인의 승인**(`awaiting_approval → approve`)을 거쳐야 실행됩니다.
 
 - 코드: `phone-use.mjs`(보관·검증·승인·만료), `server.mjs`(`/api/phone-use/*` 길)
 - 저장: `<HOME>/phone-use.json` (`~/.agenttalk/phone-use.json`, 0600, 임시 파일 → rename). **열쇠는 파일에 쓰지 않습니다.**
@@ -111,20 +111,21 @@ Authorization: Bearer <PHONE_USE_TOKEN>     # 같은 값
 - `image`: 마지막으로 보고된 화면 그림 하나(작업마다 1장). `status?id=…&image=0`이면 `b64`만 빠지고 `mime`·`w`·`h`·`bytes`·`at`·`stepIndex`는 남습니다.
 - `note`: 방 주인이 승인/거부할 때 남긴 메모(200자).
 
-### 허용 동작 — 화이트리스트 8종
+### 허용 동작 — 화이트리스트 9종
 
 | `action` | 필수·허용 필드 | 검증 |
 |---|---|---|
 | `screen_read` | `{}` | 다른 필드는 버림 |
 | `type_text` | `{ "node_id": "…", "text": "…" }` | `node_id` 1~120자, `text` 문자열 **≤ 2000자** |
 | `tap_text` | `{ "text": "…", "exact"?: true\|false }` | `text` 1~**60자**, `exact`는 true/false만. **항상 방 주인 승인 필요** |
+| `tap_xy` | `{ "x": 120, "y": 480 }` | `x`·`y` 정수 **0~5000**만. **항상 방 주인 승인 필요** |
 | `scroll` | `{ "direction": "up"\|"down"\|"left"\|"right" }` | 넷 중 하나만 |
 | `wait` | `{ "seconds": 0.3~5 }` | 숫자, **0.3 ~ 5** |
 | `back` | `{}` | |
 | `home` | `{}` | |
 | `open_app` | `{ "package_name": "com.kakao.talk" }` | `^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$` |
 
-**제외(하드 400 `phone_use_action_forbidden`)**: `tap_xy` · `swipe` · `drag` · `click_node` · `fetch_office_messages`.
+**제외(하드 400 `phone_use_action_forbidden`)**: `swipe` · `drag` · `click_node` · `fetch_office_messages`.
 모르는 동작·값 범위 오류는 `400 phone_use_step_invalid`입니다. 작업을 넣지 않습니다.
 
 ## 4. 엔드포인트 상세
@@ -186,15 +187,15 @@ curl -sS https://168-110-12-217.sslip.io/api/phone-use/result \
 | `status` | 뜻 | 응답 |
 |---|---|---|
 | `step` | 단계 하나를 마쳤다(작업은 계속 `claimed`) | `{ ok:true, id, status:"claimed" }` |
-| `awaiting_approval` | `tap_text` 단계에 닿아 주인 승인을 묻는다 | `{ ok:true, id, status:"awaiting_approval", approval:"pending"\|"approved"\|"denied" }` |
+| `awaiting_approval` | `tap_text`·`tap_xy` 단계에 닿아 주인 승인을 묻는다 | `{ ok:true, id, status:"awaiting_approval", approval:"pending"\|"approved"\|"denied" }` |
 | `done` | 작업 끝(`summary`) | `{ ok:true, id, status:"done" }` |
 | `failed` | 실패(`error`) | `{ ok:true, id, status:"failed" }` |
 | `denied` | 폰 쪽에서 거부로 끝냄 | `{ ok:true, id, status:"denied" }` |
 
 - `stepIndex`는 0부터 `steps.length-1` 사이의 정수(끝 상태에서는 생략 가능).
-- **`tap_text` 단계는 승인 없이 `step`으로 보고할 수 없습니다** → `409 phone_use_approval_required`.
+- **`tap_text`·`tap_xy` 단계는 승인 없이 `step`으로 보고할 수 없습니다** → `409 phone_use_approval_required`.
 - **승인 흐름**: 폰이 `awaiting_approval`을 보내면 `pending` → 방 주인이 `approve:true`하면 다음 조회부터 `approval:"approved"` → 폰이 그 단계를 실행하고 `step`으로 보고하면 `approval`이 비고 계속 진행. `approve:false`면 `approval:"denied"`이며 폰은 `step`/`done`을 못 넣습니다(`409 phone_use_state`).
-- `awaiting_approval`은 **`tap_text` 단계에서만** 받습니다(다른 단계 → `400 phone_use_step_invalid`). 같은 `awaiting_approval` 요청을 다시 보내면 지금의 `approval` 상태를 그대로 돌려줍니다(폰이 1~2초 간격으로 물어보면 됩니다).
+- `awaiting_approval`은 **`tap_text`·`tap_xy` 단계에서만** 받습니다(다른 단계 → `400 phone_use_step_invalid`). 같은 `awaiting_approval` 요청을 다시 보내면 지금의 `approval` 상태를 그대로 돌려줍니다(폰이 1~2초 간격으로 물어보면 됩니다).
 - 승인이 `pending`일 때 `step`/`done`/`failed`를 보내면 `409 phone_use_state`입니다.
 - `image`: `mime`은 `image/png`·`image/jpeg`·`image/webp`만. **디코드 후 400KB** 이하 → 넘으면 `413 phone_use_image_too_large`. `w`·`h`는 1~10000의 정수(생략 가능).
 - `data`는 32KB 이하(`413 phone_use_too_large`), `short` 200자, `tool` 40자, `error` 300자, `summary` 500자.
@@ -266,7 +267,7 @@ curl -sS "https://168-110-12-217.sslip.io/api/phone-use/status?id=pu_a1b2c3d4e5f
 - 저장 파일은 `0600`, 임시 파일에 쓴 뒤 rename(중간에 꺼져도 반쪽 파일이 남지 않게). **열쇠는 파일에 쓰지 않습니다.**
 - 중계는 HTTPS 뒤에 두고, 48610 포트를 밖으로 열지 마세요([공개 주소로 열기](../README.ko.md#공개-주소로-열기-tailscale-없이)).
 - CORS 헤더는 보내지 않습니다(폰 앱은 네이티브 HTTP).
-- **폰이 하는 일의 경계**: 허용 동작 8종뿐이고 좌표·제스처·노드 클릭·오피스 메시지 조회는 서버가 400으로 막습니다. `tap_text`는 방 주인 승인 없이는 실행 결과를 받지 않습니다. 노르는 명령을 지어내지 않고 방 주인이 넣은 것만 전달합니다.
+- **폰이 하는 일의 경계**: 허용 동작 9종뿐이고 스와이프·드래그·노드 클릭·오피스 메시지 조회는 서버가 400으로 막습니다. `tap_text`·`tap_xy`는 방 주인 승인 없이는 실행 결과를 받지 않습니다. 노르는 명령을 지어내지 않고 방 주인이 넣은 것만 전달합니다.
 
 ## 6. 오류 코드
 
@@ -281,14 +282,14 @@ curl -sS "https://168-110-12-217.sslip.io/api/phone-use/status?id=pu_a1b2c3d4e5f
 | `phone_use_path` | 400 | 경로가 `/api/phone-use/<동작>` 꼴이 아님 |
 | `phone_use_not_found` | 404 | 없는 작업 id 또는 모르는 동작 |
 | `phone_use_invalid` | 400 | 본문이 JSON 아님·필드 모양 오류(`title`·`ttlSec`·`approve`·`image` 등) |
-| `phone_use_step_invalid` | 400 | 모르는 동작·`steps` 개수(1~12)·값 범위(`type_text` 2000자, `tap_text` 60자, `wait` 0.3~5, `open_app` 패키지명, `scroll` 방향, `stepIndex`) |
-| `phone_use_action_forbidden` | 400 | 제외 동작(`tap_xy`·`swipe`·`drag`·`click_node`·`fetch_office_messages`) |
+| `phone_use_step_invalid` | 400 | 모르는 동작·`steps` 개수(1~12)·값 범위(`type_text` 2000자, `tap_text` 60자, `tap_xy` 0~5000 정수, `wait` 0.3~5, `open_app` 패키지명, `scroll` 방향, `stepIndex`) |
+| `phone_use_action_forbidden` | 400 | 제외 동작(`swipe`·`drag`·`click_node`·`fetch_office_messages`) |
 | `phone_use_too_large` | 413 | 본문 1MB 또는 `data` 32KB 초과 |
 | `phone_use_image_too_large` | 413 | 이미지 400KB 초과 |
 | `phone_use_queue_full` | 409 | 대기 작업이 5건 |
 | `phone_use_not_waiting` | 409 | 승인을 기다리는 작업이 아님(`approve`) |
 | `phone_use_state` | 409 | 지금 상태에서는 할 수 없음(승인 대기 중 `step`, 아직 `queued`에 결과, 거부된 작업 진행 등) |
-| `phone_use_approval_required` | 409 | `tap_text` 단계를 승인 없이 `step`으로 보고함 |
+| `phone_use_approval_required` | 409 | `tap_text`·`tap_xy` 단계를 승인 없이 `step`으로 보고함 |
 | `phone_use_expired` | 409 | 만료된 작업 |
 | `phone_use_finished` | 409 | 이미 끝난 작업에 다른 결과를 보냄 |
 
@@ -298,7 +299,7 @@ curl -sS "https://168-110-12-217.sslip.io/api/phone-use/status?id=pu_a1b2c3d4e5f
 
 1. 폰 앱은 설정의 중계 주소와 **폰 전용 열쇠**(`PHONE_USE_TOKEN`)로 `GET /api/phone-use/next?device=z-fold7`을 주기적으로(예: 화면이 켜져 있을 때 2~3초) 부릅니다. `task:null`이면 「할 일 없음」입니다.
 2. 받은 `task.steps`를 0번부터 실행하고, 단계마다 `POST /api/phone-use/result`로 `status:"step"`을 보냅니다(화면 그림은 `image`에, 400KB 이하).
-3. `action:"tap_text"` 단계에 닿으면 **누르지 않고** `status:"awaiting_approval"`을 보내고, 주인이 승인할 때까지 같은 요청을 반복해 `approval`을 읽습니다(`pending` → 기다림, `approved` → 그 글자를 눌러 `step` 보고, `denied` → `status:"denied"`로 끝내거나 멈춤).
+3. `action:"tap_text"`·`action:"tap_xy"` 단계에 닿으면 **누르지 않고** `status:"awaiting_approval"`을 보내고, 주인이 승인할 때까지 같은 요청을 반복해 `approval`을 읽습니다(`pending` → 기다림, `approved` → 그 글자·좌표를 눌러 `step` 보고, `denied` → `status:"denied"`로 끝내거나 멈춤).
 4. 마지막 단계까지 마치면 `status:"done"` + `summary`, 문제가 나면 `status:"failed"` + `error`를 보냅니다.
 5. 방 주인(태콩·금콩 앱)은 `GET /api/phone-use/status`로 진행을 보고, `approve`가 필요한 작업이 `active.status:"awaiting_approval"`이면 `status?id=…&image=0`으로 내용을 확인한 뒤 `POST /api/phone-use/approve`를 보냅니다.
 
@@ -311,7 +312,7 @@ curl -sS "https://168-110-12-217.sslip.io/api/phone-use/status?id=pu_a1b2c3d4e5f
 | `401 phone_use_auth` | 열쇠가 없거나 다름(공백·줄바꿈 포함). 폰 몫은 `X-Phone-Use-Token` 또는 `Authorization: Bearer` |
 | `403 phone_use_phone_only` / `phone_use_owner_only` | 역할 분리 — 방 주인은 `/next`·`/result`, 폰 전용 열쇠는 `/enqueue`·`/approve`에 못 들어옴 |
 | `409 phone_use_queue_full` | 대기 5건 → 끝나거나 취소된 뒤 넣기(`approve:false`로 취소 가능) |
-| `409 phone_use_approval_required` | `tap_text` 단계를 승인 없이 보고함 → `awaiting_approval` → 방 주인 `approve:true` 뒤 `step` |
+| `409 phone_use_approval_required` | `tap_text`·`tap_xy` 단계를 승인 없이 보고함 → `awaiting_approval` → 방 주인 `approve:true` 뒤 `step` |
 | `409 phone_use_expired` | `ttlSec`이 지남 → 다시 `enqueue` |
 | `413 phone_use_too_large` / `phone_use_image_too_large` | 본문 1MB·`data` 32KB·이미지 400KB 상한 → 줄여서 보내기 |
 | `next`가 계속 `task:null` | 넣은 작업이 `queued`인지 `status`로 확인(이미 `claimed`·`expired`·`cancelled`인지) |
