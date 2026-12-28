@@ -30,12 +30,12 @@ test('로스터: 7명(GPT·제미나이·금콩·태콩·귤콩·콩·쿵)과 �
   assert.equal(OFF.resolveMember(''), null)
 })
 
-test('빈 상태: 프로젝트 없음, 7명 모두 휴식, 파이프라인 null', () => {
+test('빈 상태: 프로젝트 없음, 7명 모두 자동 퇴근(활동 기록 없음 → idle_8h), 파이프라인 null', () => {
   const v = OFF.buildOfficeView(OFF.emptyState('abcd1234'), { id: 'abcd1234', topic: '방', people: [], messages: [] }, { now: 1000 })
   assert.equal(v.projects.length, 0)
   assert.equal(v.pipeline, null)
   assert.equal(v.members.length, 7)
-  assert.ok(v.members.every((m) => m.status === 'resting' && m.source === 'default' && m.scene === 'sofa'))
+  assert.ok(v.members.every((m) => m.status === 'off_work' && m.source === 'default' && m.scene === 'away' && m.reason === 'idle_8h' && m.lastActiveAt === null))
   assert.equal(v.room.people, 0)
   assert.equal(v.room.tier, 't1')
 })
@@ -195,9 +195,10 @@ test('방 활동으로 멤버 상태 추론: 프로젝트 단계·작성 중·�
   assert.equal(by('gpt').status, 'waiting')
   assert.equal(by('gyulkong').status, 'waiting')
   assert.equal(by('taekong').status, 'waiting')       // 검토 대기 → 의자
-  assert.equal(by('kong').status, 'resting')
-  assert.equal(by('kung').status, 'resting')
-  assert.equal(by('kong').scene, 'sofa')
+  assert.equal(by('kong').status, 'off_work')        // 활동 기록이 없는 직원은 자동 퇴근(idle_8h)
+  assert.equal(by('kong').reason, 'idle_8h')
+  assert.equal(by('kung').status, 'off_work')
+  assert.equal(by('kong').scene, 'away')
 
   OFF.applyUpdate(st, { worker: 'gyulkong', status: 'in_progress', task: '첫 화면 만들기' }, { now: 1100 })
   OFF.applyUpdate(st, { stage: 'leader', status: 'done' }, { now: 1100 })
@@ -237,16 +238,23 @@ test('자동 퇴근(8시간 미활동): 쉬는·대기 직원은 마지막 활�
   assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', now - 8 * H, now), 'idle_8h')
   assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', now - 8 * H + 1, now), null)
   assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'waiting', now - 8 * H, now), 'idle_8h')
-  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', null, now), null)
+  // 활동 기록 없음(null·0·undefined)도 '한 번도 시작 안 한 오래 쉬는 직원' → 자동 퇴근(12-23 수정: 예전엔 영원히 휴식 ZZZ)
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', null, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', 0, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'resting', undefined, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.kong, 'resting', null, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.kung, 'resting', null, now), 'idle_8h')
+  assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, 'working', null, now), null)      // 활동 중 상태는 기록이 없어도 출근 유지
+  assert.equal(OFF.autoOffworkReason({ id: 'taekyeong', name: '태경' }, 'resting', null, now), null)   // 사장은 기록이 없어도 상주
   for (const s of ['working', 'meeting', 'presenting', 'delivering']) assert.equal(OFF.autoOffworkReason(OFF.MEMBER_BY_ID.gyulkong, s, now - 20 * H, now), null, s)
   assert.equal(OFF.isBossMember({ id: 'taekyeong', name: '태경' }), true)
   assert.equal(OFF.isBossMember({ name: '태경 - 사장' }), true)
   assert.equal(OFF.isBossMember(OFF.MEMBER_BY_ID.geumkong), false)
   assert.equal(OFF.autoOffworkReason({ id: 'taekyeong', name: '태경' }, 'resting', now - 20 * H, now), null)
 
-  // 활동 기록이 없는 빈 상태는 자동 퇴근하지 않는다
+  // 활동 기록이 없는 빈 상태 — 모두 자동 퇴근(idle_8h), 사장 태경만 상주(모델에는 멤버 7명만 있고 사장은 화면 고정)
   const empty = OFF.buildOfficeView(OFF.emptyState('abcd1234'), { id: 'abcd1234', people: [], messages: [] }, { now })
-  assert.ok(empty.members.every((m) => m.status === 'resting' && m.source === 'default' && m.lastActiveAt === null && m.reason === undefined))
+  assert.ok(empty.members.every((m) => m.status === 'off_work' && m.source === 'default' && m.lastActiveAt === null && m.reason === 'idle_8h'))
 
   // 명시 상태: 마지막 활동(명시 상태 시각)이 8시간 이상 전인 resting·waiting만 자동 퇴근
   const st = OFF.emptyState('abcd1234')
@@ -287,7 +295,7 @@ test('자동 퇴근 활동 시각: 최근 메시지·답하는 중·작업 시�
   assert.equal(by('gemini').status, 'off_work'); assert.equal(by('gemini').reason, 'idle_8h'); assert.equal(by('gemini').lastActiveAt, T + 1 * H)
   assert.equal(by('taekong').status, 'resting'); assert.equal(by('taekong').reason, undefined); assert.equal(by('taekong').lastActiveAt, T + 3 * H)
   assert.equal(by('geumkong').status, 'off_work'); assert.equal(by('geumkong').reason, 'idle_8h')
-  assert.equal(by('kung').status, 'resting'); assert.equal(by('kung').reason, undefined)   // 활동 기록 없음
+  assert.equal(by('kung').status, 'off_work'); assert.equal(by('kung').reason, 'idle_8h')   // 활동 기록 없음 → 자동 퇴근
 
   // 다시 호출(답하는 중 active)되면 낡은 명시 resting 대신 즉시 working(출근)
   room.active = { a1: now - 60000 }
@@ -451,7 +459,8 @@ test('HTTP: 오피스 조회·지시 명령·상태 갱신·방 글/권한·화�
     assert.match(officePage.headers['content-security-policy'] || '', /default-src 'none'/)
 
     // 오피스 그림(4단계 배경·캐릭터·효과)은 /assets/office/*.png 로만 공개하고 경로를 벗어나면 404
-    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-mid.png', 'office-bg-large.png', 'char-geumkong.png', 'char-geumkong-sit.png', 'char-taekyeong-sit.png', 'char-muse.png', 'char-aside.png', 'char-orca.png', 'fx-bulb.png', 'fx-spark.png']) {
+    for (const name of ['office-bg.png', 'office-bg-small.png', 'office-bg-mid.png', 'office-bg-large.png', 'char-geumkong.png', 'char-geumkong-sit.png', 'char-taekyeong-sit.png', 'char-muse.png', 'char-aside.png', 'char-orca.png', 'fx-bulb.png', 'fx-spark.png',
+      'mod-room-shell.png', 'mod-sky-bg.png', 'mod-desk-back.png', 'mod-desk-front.png', 'mod-desk-boss.png', 'mod-chair-back.png', 'mod-table.png', 'mod-prop-sofa-nw.png', 'mod-char-geumkong.png', 'mod-char-taekyeong.png', 'mod-fx-flame.png']) {
       const img = await raw('/assets/office/' + name)
       assert.equal(img.status, 200, name)
       assert.match(img.headers['content-type'] || '', /image\/png/, name)
