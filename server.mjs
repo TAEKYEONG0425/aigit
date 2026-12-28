@@ -23,7 +23,7 @@ import { cleanQuota } from './pickle-quota.mjs'   // 피클 남은 한도(12-10)
 import { createGemsRelay, SECTIONS as GEMS_SECTIONS, RELAY_VERSION as GEMS_RELAY_VERSION, RELAY_FEATURES as GEMS_FEATURES } from './gems-relay.mjs'   // GEMS 현황 중계(12-15): 집 PC가 올린 현황을 보기만
 import { createSingleReviewProxy, MAX_REQUEST_BYTES as GEMS_SINGLE_REVIEW_MAX_BODY } from './gems-single-review.mjs'   // GEMS 단일종목 AI 분석 중계(12-16): 전용 열쇠로 PC 사설 게이트웨이에 중계만
 import { createControlProxy, MAX_REQUEST_BYTES as GEMS_CONTROL_MAX_BODY } from './gems-control.mjs'   // GEMS 실거래 켜기/끄기 중계(12-17): 전용 열쇠로 PC에 start/stop만 중계
-import { createPhoneUseRelay, MAX_BODY_BYTES as PHONE_USE_MAX_BODY } from './phone-use.mjs'   // 원격 폰유즈 중계(12-27): 방 주인이 넣은 작업을 폰 앱이 집어 실행 — 전용 열쇠·화이트리스트 8종
+import { createPhoneUseRelay, MAX_BODY_BYTES as PHONE_USE_MAX_BODY } from './phone-use.mjs'   // 원격 폰유즈 중계(12-27, v2 12-28): 작업 보관·결과(report) + WS Push(upgrade)·허용 앱 화이트리스트 — 전용 열쇠·화이트리스트 9종
 import { createGatewayProbe } from './gems-gateway.mjs'   // GEMS 게이트웨이 상태(12-20): 스냅샷 meta.gateway — 짧은 시간 초과·캐시로 PC 도달·인증 상태만 알린다
 import { createMarketSentiment } from './gems-market-sentiment.mjs'   // GEMS 시장 심리(12-25): 미국·한국 공포탐욕, 핵심 지표 4종, 뉴스 톤, 관심종목 — 공개 데이터 직접 조회·5분 캐시
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
@@ -492,7 +492,7 @@ const readBodyLimited = async (q, limit) => {
   for await (const d of q) { n += d.length; if (n > limit) throw bad('본문이 너무 큽니다', 413); bs.push(d) }
   try { return JSON.parse(Buffer.concat(bs).toString('utf8') || '{}') } catch { throw bad('잘못된 요청') }
 }
-http.createServer(async (q, s) => {
+const HTTP_SERVER = http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
     const u = new URL(q.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
@@ -634,6 +634,13 @@ http.createServer(async (q, s) => {
         }
       }
       try {
+        if (act === 'config') {
+          if (q.method !== 'GET' && q.method !== 'POST') return send({ ok: false, code: 'phone_use_method', error: 'GET 또는 POST만 받습니다' }, 405)
+          if (!isOwner) return send({ ok: false, code: phoneOK ? 'phone_use_owner_only' : 'phone_use_auth', error: '방 주인만 할 수 있습니다' }, phoneOK ? 403 : 401)
+          if (q.method === 'GET') return send(PHONE_USE.config())
+          const body = await parseBody()
+          return send(PHONE_USE.setConfig(body))
+        }
         if (act === 'enqueue' || act === 'approve') {
           if (q.method !== 'POST') return send({ ok: false, code: 'phone_use_method', error: 'POST만 받습니다' }, 405)
           if (!isOwner) return send({ ok: false, code: phoneOK ? 'phone_use_owner_only' : 'phone_use_auth', error: '방 주인만 할 수 있습니다' }, phoneOK ? 403 : 401)
@@ -652,6 +659,7 @@ http.createServer(async (q, s) => {
           if (!isOwner && !phoneOK) return send({ ok: false, code: 'phone_use_auth', error: '방 주인 또는 폰 전용 열쇠가 필요합니다' }, 401)
           return send(PHONE_USE.status({ id: u.searchParams.get('id') || '', image: u.searchParams.get('image') !== '0' }))
         }
+        if (act === 'ws') return send({ ok: false, code: 'phone_use_ws_upgrade', error: 'WebSocket 업그레이드가 필요합니다(/api/phone-use/ws · Authorization: Bearer <PHONE_USE_TOKEN>)' }, 426)
         return send({ ok: false, code: 'phone_use_not_found', error: '없는 동작입니다' }, 404)
       } catch (e) {
         if (e && e.status) return send({ ok: false, code: e.code || 'phone_use_invalid', error: String(e.message || '요청을 처리하지 못했습니다').slice(0, 200) }, e.status)
@@ -1167,7 +1175,15 @@ http.createServer(async (q, s) => {
     }
     throw bad('없는 동작', 404)
   } catch (e) { send({ error: e.message, ...(e.code && typeof e.code === 'string' && /^[a-z_]+$/.test(e.code) ? { code: e.code } : {}) }, e.c || 400) }   // code: 화면이 고른 언어로 바꿔 보여 줄 오류(12-02)
-}).on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); setTimeout(healPickles, Math.min(5000, HEAL_MS)).unref?.(); setInterval(healPickles, HEAL_MS).unref?.(); WG = startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인', guestProfile, hasProfile: (gid) => !!profiles()['web:' + gid] })
+})
+// 원격 폰유즈 WebSocket 실시간 Push(12-28): /api/phone-use/ws 업그레이드만 phone-use 모듈에 넘긴다. 나머지 업그레이드는 닫는다.
+HTTP_SERVER.on('upgrade', (q, socket, head) => {
+  let pathname = ''
+  try { pathname = new URL(String(q.url || ''), 'http://x').pathname } catch { /* bad url */ }
+  if (pathname === '/api/phone-use/ws') return PHONE_USE.handleUpgrade(q, socket, head)
+  try { socket.destroy() } catch { /* already gone */ }
+})
+HTTP_SERVER.on('error', (e) => { console.error(e.message); process.exit(e.code === 'EADDRINUSE' ? 0 : 1) }).listen(PORT, '127.0.0.1', () => { if (readTok() !== OWNER) { fs.writeFileSync(TF + '.tmp', OWNER, { mode: 0o600 }); fs.renameSync(TF + '.tmp', TF) } for (const r of rooms.values()) if (r.status !== 'done') prepare(r); console.log(new Date().toISOString(), '에이전트톡', PORT); refreshPeers(); setTimeout(healPickles, Math.min(5000, HEAL_MS)).unref?.(); setInterval(healPickles, HEAL_MS).unref?.(); WG = startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owner: () => settings().owner || '방 주인', guestProfile, hasProfile: (gid) => !!profiles()['web:' + gid] })
   if (CFG.office?.enabled !== false && !process.env.AGENTTALK_NO_OFFICE) office = startOfficeSync({ cfg: CFG.office || {}, rooms: () => [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt), peers: () => Promise.all(machines.map(peersOf)), desk: () => desks.size > 0 || Date.now() - deskSeen < 35000,
     exec: async (p, body) => { const x = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: 'POST', headers: { 'x-agenttalk': OWNER, 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || `HTTP ${x.status}`); return j } }) })
 for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => { cancelPasskeyLogin(); office?.stop(); for (const c of tunnels.values()) c.kill(); process.exit(0) })
