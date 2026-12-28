@@ -6,10 +6,13 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
+import http from 'node:http'
+import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import {
   createPhoneUseRelay, normalizeStep, PHONE_USE_VERSION, ACTIONS, APPROVAL_ACTIONS, FORBIDDEN_ACTIONS, MAX_COORD,
   MAX_TYPE_TEXT, MAX_TAP_TEXT, MAX_IMAGE_BYTES, MAX_IMAGE_B64, MAX_FILE_BYTES,
+  DENY_PACKAGES, isDeniedPackage, matchesAutoApprove,
 } from '../phone-use.mjs'
 
 const D = path.resolve(import.meta.dirname, '..'), NODE = process.execPath, PORT = 48984
@@ -45,6 +48,73 @@ async function call(p, { method = 'GET', body, headers = {} } = {}) {
   const text = await r.text()
   let j = null; try { j = JSON.parse(text) } catch {}
   return { s: r.status, j, text }
+}
+
+// ── WebSocket 시험 클라이언트(외부 의존성 없이 RFC 6455 최소 구현) ─────────
+//  서버는 마스킹 없는 프레임을 보내고, 클라이언트 → 서버는 반드시 마스킹해서 보낸다.
+function wsOpen(headers = {}, query = '', port = PORT) {
+  return new Promise((resolve, reject) => {
+    const key = randomBytes(16).toString('base64')
+    const req = http.request({ host: '127.0.0.1', port, path: '/api/phone-use/ws' + query, method: 'GET', headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13', ...headers,
+    } })
+    req.on('upgrade', (res, socket, head) => {
+      const expect = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+      const c = { status: res.statusCode, headers: res.headers, socket, expectAccept: res.headers['sec-websocket-accept'] === expect, messages: [], waiters: new Set(), buf: Buffer.alloc(0), closed: false, onMessage: null }
+      const feed = (d) => {
+        c.buf = Buffer.concat([c.buf, d])
+        for (;;) {
+          const b = c.buf
+          if (b.length < 2) return
+          const op = b[0] & 0x0f
+          let len = b[1] & 0x7f, off = 2
+          if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4 }
+          else if (len === 127) { if (b.length < 10) return; len = Number(b.readBigUInt64BE(2)); off = 10 }
+          if (b.length < off + len) return
+          const payload = b.subarray(off, off + len)
+          c.buf = b.subarray(off + len)
+          if (op === 0x1) {
+            const text = payload.toString('utf8')
+            let json = null; try { json = JSON.parse(text) } catch {}
+            const m = { text, json }
+            c.messages.push(m)
+            try { c.onMessage?.(m) } catch { /* 시험 콜록 오류 무시 */ }
+            for (const w of [...c.waiters]) w()
+          } else if (op === 0x8) { c.closed = true }
+        }
+      }
+      if (head && head.length) feed(head)
+      socket.on('data', feed)
+      socket.on('close', () => { c.closed = true })
+      resolve(c)
+    })
+    req.on('response', (res) => { res.resume(); resolve({ status: res.statusCode, headers: res.headers, socket: null }) })
+    req.on('error', reject)
+    req.end()
+  })
+}
+function wsSendText(c, text) {
+  const payload = Buffer.from(text, 'utf8')
+  const mask = randomBytes(4)
+  let head
+  if (payload.length < 126) head = Buffer.from([0x81, 0x80 | payload.length])
+  else { head = Buffer.alloc(4); head[0] = 0x81; head[1] = 0x80 | 126; head.writeUInt16BE(payload.length, 2) }
+  const masked = Buffer.alloc(payload.length)
+  for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i & 3]
+  c.socket.write(Buffer.concat([head, mask, masked]))
+}
+function wsNext(c, pred, waitMs = 2500) {
+  return new Promise((resolve, reject) => {
+    let t = null
+    const check = () => {
+      const hit = c.messages.find(pred)
+      if (hit) { if (t) clearTimeout(t); c.waiters.delete(check); resolve(hit); return true }
+      return false
+    }
+    if (check()) return
+    t = setTimeout(() => { c.waiters.delete(check); reject(new Error('WS 메시지를 받지 못했습니다')) }, waitMs)
+    c.waiters.add(check)
+  })
 }
 after(stop)
 
@@ -542,4 +612,207 @@ test('만료(ttlSec 1 → 1.2초 뒤 expired), 동시 next 요청은 1건만 cla
   assert.equal(r.s, 409); assert.equal(r.j.code, 'phone_use_expired')
   const s = await call('/api/phone-use/status', { headers: ownerH(owner) })
   assert.equal(s.j.counts.expired, 2); assert.equal(s.j.active, null)
+})
+
+// ── 8) v2 ① 경량 노드 전용(nodesOnly) ──────────────────────────────────
+test('nodesOnly: screen_read 선택 boolean — 기본 없음, true만 남김, 비boolean 400', () => {
+  assert.deepEqual(normalizeStep({ action: 'screen_read', nodesOnly: true }), { action: 'screen_read', nodesOnly: true })
+  assert.deepEqual(normalizeStep({ action: 'screen_read', nodesOnly: false }), { action: 'screen_read' })
+  assert.deepEqual(normalizeStep({ action: 'screen_read', nodesOnly: true, extra: 1 }), { action: 'screen_read', nodesOnly: true })
+  assert.deepEqual(normalizeStep({ action: 'screen_read' }), { action: 'screen_read' })
+  for (const v of ['true', 1, 0, null, {}, []]) {
+    assert.throws(() => normalizeStep({ action: 'screen_read', nodesOnly: v }), (e) => e.status === 400 && e.code === 'phone_use_step_invalid', JSON.stringify(v))
+  }
+  // 다른 동작에는 nodesOnly가 실리지 않는다(여분 필드는 버림)
+  assert.deepEqual(normalizeStep({ action: 'back', nodesOnly: true }), { action: 'back' })
+  assert.deepEqual(normalizeStep({ action: 'wait', seconds: 1, nodesOnly: true }), { action: 'wait', seconds: 1 })
+})
+
+// ── 9) v2 ③ autoApprove 단계 필드·denylist 판별 ─────────────────────────
+test('autoApprove 필드·denylist: tap_text·tap_xy만 검증, 금융·결제·설정 패키지 판별, 화이트리스트 매칭', () => {
+  assert.deepEqual(normalizeStep({ action: 'tap_text', text: '보내기', autoApprove: true, pkg: 'com.coupang.mobile' }), { action: 'tap_text', text: '보내기', autoApprove: true, pkg: 'com.coupang.mobile' })
+  assert.deepEqual(normalizeStep({ action: 'tap_xy', x: 10, y: 20, autoApprove: false, pkg: 'com.coupang.mobile' }), { action: 'tap_xy', x: 10, y: 20, pkg: 'com.coupang.mobile' })
+  assert.deepEqual(normalizeStep({ action: 'tap_text', text: 'ok', autoApprove: false }), { action: 'tap_text', text: 'ok' })
+  assert.throws(() => normalizeStep({ action: 'tap_text', text: 'ok', autoApprove: 'yes' }), (e) => e.status === 400 && e.code === 'phone_use_step_invalid')
+  assert.throws(() => normalizeStep({ action: 'tap_xy', x: 1, y: 2, pkg: 'not a package' }), (e) => e.status === 400 && e.code === 'phone_use_step_invalid')
+  assert.throws(() => normalizeStep({ action: 'tap_xy', x: 1, y: 2, pkg: null }), (e) => e.status === 400)
+  // 승인 대상이 아닌 단계의 autoApprove·pkg는 여분 필드로 버림
+  assert.deepEqual(normalizeStep({ action: 'screen_read', autoApprove: true, pkg: 'com.coupang.mobile' }), { action: 'screen_read' })
+  // denylist(금융·결제·보안·설정) — 대표 항목
+  for (const pkg of ['com.kakaopay.app', 'com.kakaopay.pay', 'viva.republica.toss', 'com.kbstar.kbbanking', 'com.shinhan.sbanking', 'com.hanabank.ebanking', 'com.wooribank.smart', 'com.nh.nhbank', 'com.nh.card', 'com.ibk.ibkbank', 'com.kbbank.kbank', 'com.kakaobank.channel', 'com.samsung.android.spay', 'com.android.settings', 'com.sec.android.app.samsungapps', 'com.naverfin.paynow', 'com.nhn.android.pay', 'com.payco', 'com.dunamu.exchange', 'com.kbcard.kbcard', 'com.kiwoom.hight']) {
+    assert.equal(isDeniedPackage(pkg), true, pkg)
+  }
+  assert.ok(DENY_PACKAGES.includes('com.android.settings') && DENY_PACKAGES.includes('viva.republica.toss') && DENY_PACKAGES.includes('com.kakaopay.*'))
+  // 쇼핑·메신저(허용 앱)는 걸리지 않는다
+  for (const pkg of ['com.coupang.mobile', 'com.kakao.talk', 'com.nhn.android.search', 'com.musinsa.app', 'com.taekyeong.phonelink']) assert.equal(isDeniedPackage(pkg), false, pkg)
+  assert.equal(matchesAutoApprove('com.coupang.mobile', ['com.coupang.mobile']), true)
+  assert.equal(matchesAutoApprove('com.coupang.mobile', ['com.coupang.*']), true)
+  assert.equal(matchesAutoApprove('com.coupang.mobile.play', ['com.coupang.*']), true)
+  assert.equal(matchesAutoApprove('com.coupang.mobile', ['com.coupang.mobile2']), false)
+  assert.equal(matchesAutoApprove('com.kakao.talk', ['com.coupang.*']), false)
+})
+
+// ── 10) v2 ③ config API·화이트리스트 자동 통과 왕복 ─────────────────────
+test('config·자동 통과: 화이트리스트 저장/복원, 금융 denylist 400 거부, tap 단계 autoApprove 판정과 step 통과', async () => {
+  const home = await up(baseEnv())
+  const owner = fs.readFileSync(path.join(home, 'owner.token'), 'utf8').trim()
+  // 기본값 []
+  let r = await call('/api/phone-use/config', { headers: ownerH(owner) })
+  assert.equal(r.s, 200); assert.deepEqual(r.j.autoApprovePackages, [])
+  // 인증: 무인증 401, 폰 전용 열쇠 403 owner_only
+  assert.equal((await call('/api/phone-use/config')).s, 401)
+  assert.equal((await call('/api/phone-use/config', { headers: bearer(PHONE) })).s, 403)
+  assert.equal((await call('/api/phone-use/config', { method: 'POST', headers: bearer(PHONE), body: { autoApprovePackages: ['com.coupang.mobile'] } })).s, 403)
+  // 금융·결제·보안·설정 denylist 등록 자체를 400으로 거부
+  for (const bad of ['com.kakaopay.app', 'com.kakaopay.*', 'viva.republica.toss', 'com.kbstar.kbbanking', 'com.kbstar.*', 'com.shinhan.sbanking', 'com.hanabank.ebanking', 'com.wooribank.smart', 'com.nh.nhbank', 'com.ibk.ibkbank', 'com.kbbank.kbank', 'com.samsung.android.spay', 'com.android.settings', 'com.sec.android.app.samsungapps']) {
+    r = await call('/api/phone-use/config', { method: 'POST', headers: ownerH(owner), body: { autoApprovePackages: [bad] } })
+    assert.equal(r.s, 400, bad); assert.equal(r.j.code, 'phone_use_autoapprove_denied', bad)
+  }
+  for (const body of [{}, { autoApprovePackages: 'com.coupang.mobile' }, { autoApprovePackages: ['not a package'] }, { autoApprovePackages: [123] }, []]) {
+    r = await call('/api/phone-use/config', { method: 'POST', headers: ownerH(owner), body })
+    assert.equal(r.s, 400, JSON.stringify(body))
+  }
+  assert.equal((await call('/api/phone-use/config', { method: 'PUT', headers: ownerH(owner) })).s, 405)
+  // 허용 목록 저장(중복은 하나로)
+  r = await call('/api/phone-use/config', { method: 'POST', headers: ownerH(owner), body: { autoApprovePackages: ['com.coupang.mobile', 'com.coupang.mobile', 'com.musinsa.*'] } })
+  assert.equal(r.s, 200); assert.deepEqual(r.j.autoApprovePackages, ['com.coupang.mobile', 'com.musinsa.*'])
+  r = await call('/api/phone-use/config', { headers: ownerH(owner) })
+  assert.deepEqual(r.j.autoApprovePackages, ['com.coupang.mobile', 'com.musinsa.*'])
+  // enqueue: 화이트리스트 pkg → autoApprove true / 명시 true → true / denylist pkg → 없음 / 비허용 pkg → 없음
+  const steps = [
+    { action: 'screen_read', nodesOnly: true },
+    { action: 'tap_text', text: '리뷰 작성', pkg: 'com.coupang.mobile' },
+    { action: 'tap_xy', x: 300, y: 1142, autoApprove: true, pkg: 'com.coupang.mobile' },
+    { action: 'tap_text', text: '결제', autoApprove: true, pkg: 'com.kbstar.kbbanking' },
+    { action: 'tap_text', text: '아무거나', pkg: 'com.unknown.app' },
+    { action: 'tap_text', text: '명시만', autoApprove: true },
+    { action: 'tap_text', text: '무신사', pkg: 'com.musinsa.app' },
+  ]
+  const e = await call('/api/phone-use/enqueue', { method: 'POST', headers: ownerH(owner), body: { title: '자동 통과 시험', steps } })
+  assert.equal(e.s, 200)
+  const id = e.j.id
+  assert.equal(e.j.steps[0].nodesOnly, true)
+  assert.equal(e.j.steps[1].autoApprove, true)       // pkg가 화이트리스트
+  assert.equal(e.j.steps[2].autoApprove, true)       // 명시 + 화이트리스트
+  assert.equal(e.j.steps[3].autoApprove, undefined)  // 금융 denylist — 자동 통과 불가
+  assert.equal(e.j.steps[4].autoApprove, undefined)  // 허용 목록 밖
+  assert.equal(e.j.steps[5].autoApprove, true)       // autoApprove:true 명시(denylist 아님)
+  assert.equal(e.j.steps[6].autoApprove, true)       // com.musinsa.* 접두어
+  // next: 폰이 받는 단계에도 autoApprove·nodesOnly 유지
+  let n = await call('/api/phone-use/next?device=z-fold7', { headers: bearer(PHONE) })
+  assert.equal(n.s, 200); assert.equal(n.j.task.id, id)
+  assert.equal(n.j.task.steps[0].nodesOnly, true)
+  assert.equal(n.j.task.steps[1].autoApprove, true)
+  assert.equal(n.j.task.steps[3].autoApprove, undefined)
+  // 자동 통과 단계(1): awaiting_approval 왕복 없이 step 보고 통과 + 결과 기록에 autoApproved 남음
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 1, status: 'step', ok: true, tool: 'click_by_text', short: '눌렀다' } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'claimed')
+  let t = await call(`/api/phone-use/status?id=${id}&image=0`, { headers: ownerH(owner) })
+  assert.equal(t.j.task.results.find((x) => x.stepIndex === 1).autoApproved, true)
+  // 구버전 앱처럼 autoApprove 단계(2)에 awaiting_approval을 물어도 바로 approved (왕복 0)
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 2, status: 'awaiting_approval', tool: 'tap_xy', short: '(300, 1142) 누르기' } })
+  assert.equal(r.s, 200); assert.equal(r.j.approval, 'approved')
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 2, status: 'step', ok: true, tool: 'tap_xy', short: '눌렀다' } })
+  assert.equal(r.s, 200)
+  // 자동 통과가 아닌 tap 단계(3, 금융 denylist): 승인 없이 step → 409, awaiting_approval → pending (승인 강제 유지)
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 3, status: 'step', ok: true } })
+  assert.equal(r.s, 409); assert.equal(r.j.code, 'phone_use_approval_required')
+  r = await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id, stepIndex: 3, status: 'awaiting_approval' } })
+  assert.equal(r.s, 200); assert.equal(r.j.approval, 'pending')
+  // 주인이 approve:false → denied (자동 통과 아님)
+  r = await call('/api/phone-use/approve', { method: 'POST', headers: ownerH(owner), body: { id, approve: false, note: '금융 앱은 안 돼' } })
+  assert.equal(r.s, 200); assert.equal(r.j.status, 'denied')
+  // 설정은 phone-use.json에 저장되어 서버를 다시 띄워도 남는다
+  const saved = JSON.parse(fs.readFileSync(path.join(home, 'phone-use.json'), 'utf8'))
+  assert.deepEqual(saved.config.autoApprovePackages, ['com.coupang.mobile', 'com.musinsa.*'])
+  await up(baseEnv(), home)
+  r = await call('/api/phone-use/config', { headers: ownerH(owner) })
+  assert.deepEqual(r.j.autoApprovePackages, ['com.coupang.mobile', 'com.musinsa.*'])
+  // 빈 목록으로 되돌리기
+  r = await call('/api/phone-use/config', { method: 'POST', headers: ownerH(owner), body: { autoApprovePackages: [] } })
+  assert.equal(r.s, 200); assert.deepEqual(r.j.autoApprovePackages, [])
+})
+
+// ── 11) v2 ② WebSocket 인증·Push·wsConnected ───────────────────────────
+test('WebSocket: 헤더 열쇠만(401) · 101 연결 · task_ready/approval_updated Push · status wsConnected · 기존 HTTP 폴백', async () => {
+  const home = await up(baseEnv())
+  const owner = fs.readFileSync(path.join(home, 'owner.token'), 'utf8').trim()
+  // 연결 전 wsConnected false
+  assert.equal((await call('/api/phone-use/status', { headers: ownerH(owner) })).j.wsConnected, false)
+  // 무인증·틀린 열쇠·방 주인 열쇠·GEMS 열쇠 → 401
+  for (const h of [{}, bearer(PHONE_ALT), ownerH(owner), bearer(RELAY), phoneH(PHONE_ALT)]) {
+    const x = await wsOpen(h)
+    assert.equal(x.status, 401, JSON.stringify(h))
+    x.socket?.destroy()
+  }
+  // 쿼리 문자열 열쇠는 받지 않는다 → 401
+  let x = await wsOpen({}, `?token=${PHONE}`)
+  assert.equal(x.status, 401); x.socket?.destroy()
+  // 정상 연결: 101 + Sec-WebSocket-Accept
+  const c = await wsOpen(bearer(PHONE))
+  assert.equal(c.status, 101); assert.equal(c.expectAccept, true)
+  // 연결 직후 ping → JSON pong 응답
+  const first = await wsNext(c, (m) => m.json && m.json.type === 'ping')
+  assert.equal(first.json.type, 'ping')
+  wsSendText(c, JSON.stringify({ type: 'pong' }))
+  // status wsConnected true (방 주인·폰 전용 열쇠 둘 다)
+  let s = await call('/api/phone-use/status', { headers: ownerH(owner) })
+  assert.equal(s.j.wsConnected, true)
+  assert.equal((await call('/api/phone-use/status', { headers: bearer(PHONE) })).j.wsConnected, true)
+  // enqueue → task_ready Push
+  const e = await call('/api/phone-use/enqueue', { method: 'POST', headers: ownerH(owner), body: { title: 'WS 시험', steps: [{ action: 'screen_read' }, { action: 'tap_text', text: '보내기' }] } })
+  assert.equal(e.s, 200)
+  let m = await wsNext(c, (v) => v.json && v.json.type === 'task_ready' && v.json.taskId === e.j.id)
+  assert.deepEqual(m.json, { type: 'task_ready', taskId: e.j.id })
+  // 폰이 집고 awaiting_approval → 주인 approve → approval_updated approved Push
+  await call('/api/phone-use/next?device=z-fold7', { headers: bearer(PHONE) })
+  await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id: e.j.id, stepIndex: 1, status: 'awaiting_approval' } })
+  const ap = await call('/api/phone-use/approve', { method: 'POST', headers: ownerH(owner), body: { id: e.j.id, approve: true } })
+  assert.equal(ap.s, 200)
+  m = await wsNext(c, (v) => v.json && v.json.type === 'approval_updated' && v.json.taskId === e.j.id)
+  assert.deepEqual(m.json, { type: 'approval_updated', taskId: e.j.id, decision: 'approved' })
+  // 거부 → decision denied Push
+  const e2 = await call('/api/phone-use/enqueue', { method: 'POST', headers: ownerH(owner), body: { title: 'WS 거부', steps: [{ action: 'screen_read' }, { action: 'tap_text', text: '보내기' }] } })
+  await call('/api/phone-use/next?device=z-fold7', { headers: bearer(PHONE) })
+  await call('/api/phone-use/result', { method: 'POST', headers: bearer(PHONE), body: { id: e2.j.id, stepIndex: 1, status: 'awaiting_approval' } })
+  await call('/api/phone-use/approve', { method: 'POST', headers: ownerH(owner), body: { id: e2.j.id, approve: false } })
+  m = await wsNext(c, (v) => v.json && v.json.type === 'approval_updated' && v.json.taskId === e2.j.id)
+  assert.equal(m.json.decision, 'denied')
+  // 업그레이드 아닌 HTTP GET /api/phone-use/ws → 426
+  const plain = await call('/api/phone-use/ws', { headers: ownerH(owner) })
+  assert.equal(plain.s, 426); assert.equal(plain.j.code, 'phone_use_ws_upgrade')
+  // 연결을 닫으면 wsConnected false, 기존 HTTP 폴링은 그대로 동작
+  c.socket.destroy()
+  for (let i = 0; i < 40; i++) { s = await call('/api/phone-use/status', { headers: ownerH(owner) }); if (s.j.wsConnected === false) break; await nap(50) }
+  assert.equal(s.j.wsConnected, false)
+  const n = await call('/api/phone-use/next?device=z-fold7', { headers: bearer(PHONE) })
+  assert.equal(n.s, 200); assert.equal(n.j.ok, true)
+  assert.equal((await call('/api/phone-use/status', { headers: ownerH(owner) })).j.wsConnected, false)
+})
+
+// ── 12) v2 ② WebSocket 모듈: ping/pong keepalive(주기 축소로 시험) ──────
+test('WebSocket 모듈: ping 주기(기본 25초, 시험은 60ms) — pong 답하면 유지, 3주기 무응답이면 서버가 닫음', async () => {
+  const dir = tmp(), UNIT = 'unit-ws-token-0123456789'
+  const relay = createPhoneUseRelay({ home: dir, token: UNIT, wsPingMs: 60 })
+  const srv = http.createServer((q, s) => { s.writeHead(404); s.end() })
+  srv.on('upgrade', (q, socket, head) => relay.handleUpgrade(q, socket, head))
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok))
+  const port = srv.address().port
+  const c = await wsOpen(bearer(UNIT), '', port)
+  assert.equal(c.status, 101); assert.equal(c.expectAccept, true)
+  assert.equal(relay.wsConnected, true)
+  assert.equal(relay.status({}).wsConnected, true)
+  // ping을 받으면 JSON pong으로 답한다
+  let pings = 0
+  c.onMessage = (v) => { if (v.json && v.json.type === 'ping') { pings++; wsSendText(c, JSON.stringify({ type: 'pong' })) } }
+  await nap(240)
+  assert.ok(pings >= 2, `pings=${pings}`)
+  assert.equal(relay.wsConnected, true)
+  // pong을 멈추면 3주기(180ms) 뒤 서버가 닫는다
+  c.onMessage = null
+  for (let i = 0; i < 60 && relay.wsConnected; i++) await nap(25)
+  assert.equal(relay.wsConnected, false)
+  assert.equal(relay.status({}).wsConnected, false)
+  c.socket.destroy()
+  await new Promise((ok) => srv.close(ok))
 })
